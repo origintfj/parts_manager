@@ -1,0 +1,13 @@
+# Runtime data: SQLite database, attachments, uploaded branding
+data/
+
+# Secrets (initial admin password etc.) — see .env.example
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Release packages
+*.zip

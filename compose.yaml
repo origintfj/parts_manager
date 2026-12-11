@@ -1,0 +1,32 @@
+services:
+  parts-manager:
+    build: .
+    image: parts-manager:local
+    restart: unless-stopped
+    ports:
+      - "8085:8080"
+    environment:
+      APP_USER: ${APP_USER:-admin}
+      # Initial administrator only. An empty value is validated by the app policy.
+      APP_PASSWORD: "${APP_PASSWORD-}"
+      # Set true when accessing exclusively through HTTPS.
+      SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-false}"
+      PASSWORD_MIN_LENGTH: "${PASSWORD_MIN_LENGTH:-12}"
+      ALLOW_EMPTY_PASSWORDS: "${ALLOW_EMPTY_PASSWORDS:-false}"
+    # Match the owner of the NAS data folder; no root setup is needed.
+    user: "${PUID:-1030}:${PGID:-100}"
+    volumes:
+      # Create ./data on the NAS before starting the project.
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
