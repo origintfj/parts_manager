@@ -28,8 +28,8 @@ def template(kind):
             [
                 'RES',
                 '10k resistor',
-                'Yageo',
-                'RC0603FR-0710KL',
+                'UNI-ROYAL',
+                '0603WAF1002T5E',
                 'JLCPCB',
                 'C25804',
                 '0603',

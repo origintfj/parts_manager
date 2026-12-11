@@ -175,7 +175,7 @@ the dialog. Columns:
 
 ```csv
 prefix,description,manufacturer,manufacturer_pn,supplier,supplier_stock_code,package,parameters,notes
-RES,10k resistor,Yageo,RC0603FR-0710KL,JLCPCB,C25804,0603,10 kΩ; 1%,Example only
+RES,10k resistor,UNI-ROYAL,0603WAF1002T5E,JLCPCB,C25804,0603,10 kΩ; 1%,Example only
 ```
 
 `prefix` and `description` are required; the prefix must exist and be active.

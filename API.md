@@ -127,7 +127,7 @@ curl -s -G -H "Authorization: Bearer $PARTS_TOKEN" "$PARTS_URL/api/parts" \
 ```json
 {"total": 1, "limit": 100, "offset": 0, "parts": [
   {"id": 12, "ipn": "RES-000003-00", "prefix": "RES", "revision": 0, "lifecycle": "active",
-   "description": "10k resistor", "manufacturer": "Yageo", "mpn": "RC0603FR-0710KL",
+   "description": "10k resistor", "manufacturer": "UNI-ROYAL", "mpn": "0603WAF1002T5E",
    "category": "Passives", "package": "0603", "quantity": 400, "minimum": 100,
    "created_by_name": "tom", "can_change": false}]}
 ```
@@ -231,7 +231,7 @@ CSV must be UTF-8, at most 1 MB and 500 rows.
 `supplier`, `supplier_stock_code`, `package`, `parameters`, `notes`:
 
 ```json
-{"kind": "parts", "csv": "prefix,description,manufacturer,manufacturer_pn\nRES,10k resistor,Yageo,RC0603FR-0710KL\n"}
+{"kind": "parts", "csv": "prefix,description,manufacturer,manufacturer_pn\nRES,10k resistor,UNI-ROYAL,0603WAF1002T5E\n"}
 ```
 
 **BOM** — add `"part_id"` (a draft part you may change) and `"mode"`: `"merge"` (update
