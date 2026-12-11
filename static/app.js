@@ -17,6 +17,13 @@ const $ = (s) => document.querySelector(s),
 let state = { parts: [], boms: [], prefixes: [], users: [], me: {} },
   view = 'parts',
   toastTimer;
+// Admins and editors can change any part; drafters only the parts they created.
+// The server enforces the same rules; these only hide controls that would fail.
+function canChange(p) {
+  const role = state.me.role;
+  return !!p && (role === 'admin' || role === 'editor' || (role === 'drafter' && p.created_by === state.me.id));
+}
+const canChangeLifecycle = () => state.me.role === 'admin' || state.me.role === 'editor';
 function toast(s) {
   $('#toast').textContent = s;
   $('#toast').hidden = false;
@@ -197,7 +204,7 @@ async function baseShowPart(id) {
           await showPart(id);
         }))
   );
-  if (state.me.role === 'viewer') {
+  if (!canChange(p)) {
     [
       '#edit-part',
       '#duplicate-part',
@@ -286,13 +293,14 @@ async function baseShowBom(id) {
           }))
     );
   };
+  const owner = state.parts.find((x) => x.id === state.boms.find((b) => b.id === Number(id))?.assembly_id);
   $('#build-count').oninput = () => {
     draw();
-    if (state.me.role === 'viewer')
+    if (!canChange(owner))
       document.querySelectorAll('[data-remove-line]').forEach((x) => (x.hidden = true));
   };
   draw();
-  if (state.me.role === 'viewer') {
+  if (!canChange(owner)) {
     if ($('#line-form')) $('#line-form').hidden = true;
     document.querySelectorAll('[data-remove-line]').forEach((x) => (x.hidden = true));
   }
@@ -368,6 +376,7 @@ function editUser(id) {
       [
         ['admin', 'Administrator'],
         ['editor', 'Editor'],
+        ['drafter', 'Drafter (own draft parts only)'],
         ['viewer', 'Read only'],
       ],
       u.role
@@ -465,10 +474,10 @@ async function lifecycleShowPart(id) {
   await baseShowPart(id);
   const p = state.parts.find((x) => x.id === Number(id));
   if (!p) return;
-  const writable = state.me.role !== 'viewer';
+  const writable = canChange(p);
   if (p.lifecycle !== 'draft') $('#edit-part').hidden = true;
   const panel = document.createElement('section');
-  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${writable && p.lifecycle !== 'obsolete' ? `<div class="actions">${p.lifecycle === 'draft' ? '<button id="release-part" class="primary">Release as Active</button>' : ''}<button id="obsolete-part">Mark Obsolete</button></div>` : ''}<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused.</p>`;
+  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}</p>` : ''}${canChangeLifecycle() && p.lifecycle !== 'obsolete' ? `<div class="actions">${p.lifecycle === 'draft' ? '<button id="release-part" class="primary">Release as Active</button>' : ''}<button id="obsolete-part">Mark Obsolete</button></div>` : ''}<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused.</p>`;
   $('#dialog-body').prepend(panel);
   const transition = (target) =>
     guard(async () => {
@@ -510,7 +519,7 @@ async function lifecycleShowBom(id) {
   $('#dialog-title').textContent = p
     ? `${p.ipn} · BOM · ${p.lifecycle}`
     : `${b.name} · Unassigned legacy BOM`;
-  const locked = !p || p.lifecycle !== 'draft' || state.me.role === 'viewer';
+  const locked = !p || p.lifecycle !== 'draft' || !canChange(p);
   const lock = () => {
     if (locked) {
       if ($('#line-form')) $('#line-form').hidden = true;
@@ -646,7 +655,7 @@ async function showBom(id) {
     }
   };
   if (
-    state.me.role !== 'viewer' &&
+    canChange(state.parts.find((p) => p.id === b.assembly_id)) &&
     state.parts.find((p) => p.id === b.assembly_id)?.lifecycle === 'draft'
   ) {
     const btn = document.createElement('button');
@@ -810,7 +819,7 @@ async function showPart(id) {
   const p = state.parts.find((x) => x.id === Number(id));
   if (!p) return;
   const items = await api('/api/cad?part_id=' + id),
-    editable = p.lifecycle === 'draft' && state.me.role !== 'viewer';
+    editable = p.lifecycle === 'draft' && canChange(p);
   const section = document.createElement('section');
   section.innerHTML =
     '<h3>CAD mappings</h3><p class="muted">Symbol and footprint library references for KiCad. Each mapping appears as a separate choice. Libraries must be installed in KiCad.</p>' +

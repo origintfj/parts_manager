@@ -97,9 +97,9 @@ def save_part(c, d, user):
         assignments = ','.join(k + '=?' for k in values)
         c.execute(f'UPDATE parts SET {assignments} WHERE id=?', [*values.values(), d['id']])
         return {'id': d['id']}
-    part_id = insert(
-        c, 'parts', {**values, 'prefix_id': prefix_id, 'part_number': number, 'revision': revision}
-    )
+    values.update(prefix_id=prefix_id, part_number=number, revision=revision)
+    values['created_by'] = user['id'] if user else None
+    part_id = insert(c, 'parts', values)
     supplier, sku = clean(d, 'supplier'), clean(d, 'sku')
     if supplier or sku:
         if not supplier:
@@ -141,6 +141,7 @@ def revision(c, d, user):
     ipn = f'{prefix["code"]}-{old["part_number"]:06d}-{rev:02d}'
     values = {k: old[k] for k in SPEC_FIELDS}
     values.update(ipn=ipn, prefix_id=old['prefix_id'], part_number=old['part_number'], revision=rev)
+    values['created_by'] = user['id'] if user else None
     new_id = insert(c, 'parts', values)
     copy_design(c, old['id'], new_id, ipn)
     return {'id': new_id}
@@ -274,9 +275,57 @@ ACTIONS = {
 }
 
 
+def scalar(c, sql, arg):
+    row = c.execute(sql, (int(arg),)).fetchone()
+    return row[0] if row else None
+
+
+# For each action a drafter may perform on an existing part: how to find that part.
+DRAFTER_TARGETS = {
+    'part': lambda c, d: d['id'],
+    'duplicate': lambda c, d: d['source_id'],
+    'revision': lambda c, d: d['id'],
+    'stock': lambda c, d: d['part_id'],
+    'offer': lambda c, d: d['part_id'],
+    'remove_offer': lambda c, d: scalar(c, 'SELECT part_id FROM offers WHERE id=?', d['id']),
+    'assembly_bom': lambda c, d: d['id'],
+    'line': lambda c, d: scalar(c, 'SELECT assembly_id FROM boms WHERE id=?', d['bom_id']),
+    'remove_line': lambda c, d: scalar(
+        c, 'SELECT b.assembly_id FROM lines l JOIN boms b ON b.id=l.bom_id WHERE l.id=?', d['id']
+    ),
+    'cad_save': lambda c, d: d['part_id'],
+    'cad_remove': lambda c, d: d['part_id'],
+}
+# Actions about the drafter's own account, allowed as for every role.
+DRAFTER_SELF_SERVICE = ('password', 'token_create', 'token_revoke')
+
+
+def require_own_part(c, user, part_id):
+    """Drafters may only change parts they created. Other roles are not restricted here."""
+    if not user or user['role'] != 'drafter':
+        return
+    creator = part_id is not None and scalar(c, 'SELECT created_by FROM parts WHERE id=?', part_id)
+    if creator != user['id']:
+        raise PermissionError('Drafters can only change parts they created.')
+
+
+def check_drafter(c, d, user):
+    action = d['action']
+    if action in DRAFTER_SELF_SERVICE or (action == 'part' and not d.get('id')):
+        return
+    if action == 'lifecycle':
+        raise PermissionError('Only editors and administrators can release or obsolete parts.')
+    target = DRAFTER_TARGETS.get(action)
+    if not target:
+        raise PermissionError('Drafters cannot do this. Ask an editor or administrator.')
+    require_own_part(c, user, target(c, d))
+
+
 def mutate(c, d, user=None):
     """Apply one action from the web UI or CSV import. Raises on invalid input."""
     handler = ACTIONS.get(d.get('action'))
     if not handler:
         raise ValueError('Unknown action.')
+    if user and user['role'] == 'drafter':
+        check_drafter(c, d, user)
     return handler(c, d, user)

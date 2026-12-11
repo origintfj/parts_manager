@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New **Drafter** role: can create parts (always Draft) and change only parts they created
+  (specification, BOM, CAD mappings, stock, suppliers, attachments, new revision, duplicate,
+  CSV import). Drafters cannot release or obsolete parts. Like every role, they see all parts.
+- Parts now record who created them (`parts.created_by`, shown as *Created by*). Existing parts
+  have no creator. The CSV export gains a `created_by` column.
+- Schema version 8 (automatic migration on startup; the `users` table is rebuilt to allow the
+  new role, keeping all IDs and data).
 - Code tidied and reorganised; behaviour is unchanged apart from the fixes below.
   Part, stock, supplier and BOM-line actions moved from `app.py` to `parts.py`.
 - The data folder location can be set with `DATA_PATH` in `.env` (default `./data`).

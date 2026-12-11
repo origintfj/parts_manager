@@ -76,10 +76,14 @@ Sign in as the administrator and work through the sidebar:
    | Role          | Can do                                                                  |
    | ------------- | ----------------------------------------------------------------------- |
    | Administrator | Everything, including users, prefixes and company settings              |
-   | Editor        | Create and edit parts, stock, suppliers, BOMs, CAD data and CSV imports |
+   | Editor        | Create and edit any part, stock, suppliers, BOMs, CAD data and CSV imports; release and obsolete parts |
+   | Drafter       | Create parts (always Draft) and work only on parts they created: edit, BOM, CAD mappings, stock, suppliers, attachments, new revision, duplicate, CSV import. Cannot release or obsolete anything. |
    | Read only     | View everything; change own password; manage own KiCad tokens           |
 
-   Every role sees all parts, including drafts.
+   Every role sees all parts, including drafts. Each part records who created it (shown as
+   *Created by* in the part details). Parts created before the Drafter role existed have no
+   recorded creator, so Drafters cannot change them. An Editor or Administrator releases a
+   Drafter's parts when they are ready.
 3. **Company settings** — optional company name and logo (PNG, JPEG, GIF or WebP, max 2 MB)
    shown in the sidebar.
 4. **My account** — change your own password.
@@ -352,5 +356,6 @@ the app.
 | `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
 
 All browser changes go through `POST /api/action` with an `action` field (see `ACTIONS` in
-`parts.py`). The schema version is stored in SQLite's `PRAGMA user_version`; migrations in
+`parts.py`). Drafter ownership rules are enforced in `parts.py` (`check_drafter`); the
+browser only hides controls that the server would refuse. The schema version is stored in SQLite's `PRAGMA user_version`; migrations in
 `init()` in `app.py` bring older databases up to date.

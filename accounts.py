@@ -87,6 +87,48 @@ def migrate(c, username, password):
         raise
 
 
+# admin: everything; editor: all parts; drafter: create parts and change only
+# their own, never release or obsolete; viewer: read only.
+ROLES = ('admin', 'editor', 'drafter', 'viewer')
+
+
+def migrate_drafter(c):
+    """Schema 8: allow the drafter role and record who created each part.
+
+    SQLite cannot change a CHECK constraint, so the users table is rebuilt with
+    the same columns, IDs and data. Existing parts get no creator (NULL).
+    """
+    if c.execute('PRAGMA user_version').fetchone()[0] >= 8:
+        return
+    if c.in_transaction:
+        c.commit()  # PRAGMA foreign_keys has no effect inside a transaction.
+    c.execute('PRAGMA foreign_keys=OFF')
+    c.execute('BEGIN IMMEDIATE')
+    try:
+        sql = c.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone()[0]
+        old_check = "CHECK(role IN ('admin','editor','viewer'))"
+        if old_check not in sql:
+            raise ValueError('Unexpected users table schema; migration to version 8 stopped.')
+        sql = sql.replace('CREATE TABLE users', 'CREATE TABLE users_new', 1)
+        sql = sql.replace(old_check, "CHECK(role IN ('admin','editor','drafter','viewer'))")
+        c.execute(sql)
+        c.execute('INSERT INTO users_new SELECT * FROM users')
+        c.execute('DROP TABLE users')
+        c.execute('ALTER TABLE users_new RENAME TO users')
+        c.execute('ALTER TABLE parts ADD COLUMN created_by INTEGER REFERENCES users(id)')
+        if c.execute('PRAGMA foreign_key_check').fetchone():
+            raise ValueError('Migration foreign-key check failed.')
+        c.execute('PRAGMA user_version=8')
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+    finally:
+        c.execute('PRAGMA foreign_keys=ON')
+
+
 def valid_username(value):
     value = str(value).strip()
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', value):
@@ -122,7 +164,7 @@ def action(c, d, user):
         name = valid_username(d.get('username', ''))
         role = d.get('role')
         active = 1 if str(d.get('active', '1')) == '1' else 0
-        if role not in ('admin', 'editor', 'viewer'):
+        if role not in ROLES:
             raise ValueError('Invalid role.')
         c.execute('BEGIN IMMEDIATE')
         if d.get('id'):

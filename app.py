@@ -21,7 +21,7 @@ import csv_imports
 import lifecycle
 import sessions
 import structure
-from parts import mutate
+from parts import mutate, require_own_part
 
 DATA = Path(os.environ.get('DATA_DIR', './data'))
 STATIC = Path(__file__).parent / 'static'
@@ -53,19 +53,6 @@ PARTS_WITH_QUANTITY = (
     'SELECT p.*, COALESCE((SELECT SUM(quantity) FROM stock WHERE part_id=p.id),0) AS quantity '
     'FROM parts p'
 )
-EXPORT_COLUMNS = [
-    'id',
-    'ipn',
-    'mpn',
-    'manufacturer',
-    'description',
-    'category',
-    'package',
-    'parameters',
-    'notes',
-    'minimum',
-    'quantity',
-]
 # Actions a read-only account may still perform on its own account and tokens.
 VIEWER_ACTIONS = ('password', 'token_create', 'token_revoke')
 
@@ -121,7 +108,7 @@ def init():
     """Create the data folder and database, then apply any pending migrations in order.
 
     PRAGMA user_version records the schema version: 2 accounts/numbering, 3 lifecycle,
-    4 settings, 5 unified parts, 7 CAD mappings and API tokens.
+    4 settings, 5 unified parts, 7 CAD mappings and API tokens, 8 drafter role.
     """
     accounts.password_policy()  # Fail clearly on invalid installation policy.
     DATA.mkdir(parents=True, exist_ok=True)
@@ -136,6 +123,7 @@ def init():
             c.execute('ALTER TABLE parts DROP COLUMN part_type')
             c.execute('PRAGMA user_version=5')
         cad.migrate(c)
+        accounts.migrate_drafter(c)
 
 
 def rows(c, sql, args=()):
@@ -279,7 +267,12 @@ class Handler(BaseHTTPRequestHandler):
                 'me': {k: self.user[k] for k in ('id', 'username', 'role')},
                 'prefixes': rows(c, 'SELECT * FROM part_prefixes ORDER BY code'),
                 'users': rows(c, users) if is_admin else [],
-                'parts': rows(c, PARTS_WITH_QUANTITY + ' ORDER BY ipn COLLATE NOCASE'),
+                'parts': rows(
+                    c,
+                    'SELECT p.*, u.username AS created_by_name, '
+                    'COALESCE((SELECT SUM(quantity) FROM stock WHERE part_id=p.id),0) AS quantity '
+                    'FROM parts p LEFT JOIN users u ON u.id=p.created_by ORDER BY p.ipn COLLATE NOCASE',
+                ),
                 'boms': rows(c, 'SELECT * FROM boms ORDER BY name COLLATE NOCASE'),
             }
         )
@@ -316,10 +309,10 @@ class Handler(BaseHTTPRequestHandler):
     def get_export(self, c, qs, path):
         out = io.StringIO(newline='')
         writer = csv.writer(out)
-        data = rows(c, PARTS_WITH_QUANTITY + ' ORDER BY ipn')
-        writer.writerow(data[0].keys() if data else EXPORT_COLUMNS)
-        for r in data:
-            writer.writerow([csv_safe(v) for v in r.values()])
+        cursor = c.execute(PARTS_WITH_QUANTITY + ' ORDER BY ipn')
+        writer.writerow([column[0] for column in cursor.description])
+        for r in cursor:
+            writer.writerow([csv_safe(v) for v in r])
         disposition = 'attachment; filename="parts.csv"'
         self.send(200, out.getvalue(), CSV, {'Content-Disposition': disposition})
 
@@ -458,6 +451,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('Files must be 20 MB or smaller.')
         if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
             raise ValueError('Part not found.')
+        require_own_part(c, self.user, part)
         self.stored = DATA / 'attachments' / secrets.token_hex(24)
         self.stored.write_bytes(body)
         c.execute(
