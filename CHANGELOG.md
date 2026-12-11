@@ -15,6 +15,12 @@
 - **Delete drafts** that were never released (Editors and Administrators: any; Drafters: their
   own), unless used in a BOM or with stock history. The part number is never reused: the next
   revision skips it.
+- **Undo** a single change to a draft from its change history (web: **Undo** button; API: the
+  `undo` action). It needs the same permission as making the change, is refused if a later
+  change touched the same thing, and is itself logged (undo an undo to redo).
+- Log entries now record what undo needs (row ids and the full values of removed suppliers,
+  CAD mappings and BOM lines cleared by a CSV import).
+- Fixed: a part that reused a deleted draft's id showed that draft's change history.
 - Every part returned by the API, and in the web app's state, includes `allowed`: what the
   current user may do with it. `can_change` now means "may edit the design now", so it is false
   for released parts for every role (it used to be true for Editors and Administrators).

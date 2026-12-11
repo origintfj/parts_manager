@@ -24,6 +24,7 @@ import lifecycle
 import permissions
 import sessions
 import structure
+import undo
 from parts import affected_part, mutate
 
 DATA = Path(os.environ.get('DATA_DIR', './data'))
@@ -324,7 +325,10 @@ class Handler(BaseHTTPRequestHandler):
         )
         if self.user['role'] == 'admin':
             result['deleted_attachments'] = catalogue.deleted_attachments(c, part_id)
-        result['history'] = history.entries(c, part_id=part_id, limit=100)
+        part = c.execute('SELECT * FROM parts WHERE id=?', (part_id,)).fetchone()
+        result['history'] = undo.mark(
+            self.user, part, history.entries(c, part_id=part_id, limit=100)
+        )
         result['movements'] = rows(
             c,
             'SELECT m.*,u.username FROM movements m LEFT JOIN users u ON u.id=m.user_id '
@@ -522,7 +526,9 @@ class Handler(BaseHTTPRequestHandler):
             'INSERT INTO attachments(part_id,name,stored) VALUES (?,?,?)',
             (part, name, self.stored.name),
         ).lastrowid
-        history.log(c, part, self.user, 'attachment_added', name=name, size=len(body))
+        history.log(
+            c, part, self.user, 'attachment_added', id=attachment_id, name=name, size=len(body)
+        )
         return {'ok': True, 'id': attachment_id, 'part': catalogue.detail(c, self.user, part)}
 
     def post_action(self, c, body, qs):

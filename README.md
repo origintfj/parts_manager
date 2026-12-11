@@ -184,6 +184,12 @@ In a part's details:
   *open to drafters* setting. The history of a deleted draft is kept (see `GET /api/history` in
   [API.md](API.md)). Stock adjustments have their own history above it. Changes made before
   the change log was added (version 10 of the database) are not listed.
+- **Undo** — while a part is a draft, **Undo** next to a change in its history reverses that one
+  change, for example a bad edit by an agent. You need the same permission as for making the
+  change by hand (restoring a deleted file is for Administrators). If something has changed the
+  same field or row since, the undo is refused: undo the later change first. Each undo is
+  recorded in the history, and undoing an undo redoes the change. Creating, deleting, lifecycle
+  changes and stock cannot be undone, nor can some changes logged before undo was added.
 
 **Export catalogue** in the sidebar downloads all parts with total stock as CSV. This is a
 convenience export, not a backup.
@@ -433,6 +439,7 @@ the app.
 | `catalogue.py`    | Search and full part details for the agent API (`/api/me`, `/api/parts`) |
 | `permissions.py`  | Who may do what to a part; used to enforce the rules and to report them |
 | `history.py`      | Change log (and the schema 10 upgrade that added it)                    |
+| `undo.py`         | Undo one change-log entry on a draft by applying the opposite action    |
 | `static/`         | Browser UI (`index.html`, `app.js`, `style.css`, login page)            |
 | `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
 | `API.md`          | HTTP API reference for scripts and AI agents                            |

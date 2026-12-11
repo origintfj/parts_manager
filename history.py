@@ -59,8 +59,9 @@ def entries(c, part_id=None, ipn=None, limit=100, offset=0):
     """Newest first. Filter by part id, or by part number (which includes deleted drafts)."""
     where, args = [], []
     if part_id is not None:
-        where.append('h.part_id=?')
-        args.append(part_id)
+        # Part ids of deleted drafts can be reused; part numbers never are.
+        where.append('h.part_id=? AND h.ipn=(SELECT ipn FROM parts WHERE id=?)')
+        args += [part_id, part_id]
     if ipn:
         where.append('h.ipn=? COLLATE NOCASE')
         args.append(ipn)

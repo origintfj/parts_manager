@@ -157,9 +157,9 @@ def action(c, d, user):
     if action == 'cad_remove':
         if not mapping_id:
             raise ValueError('Select a CAD mapping.')
-        label = c.execute('SELECT label FROM cad_mappings WHERE id=?', (mapping_id,)).fetchone()[0]
+        removed = c.execute('SELECT * FROM cad_mappings WHERE id=?', (mapping_id,)).fetchone()
         c.execute('DELETE FROM cad_mappings WHERE id=?', (mapping_id,))
-        history.log(c, part['id'], user, 'cad_removed', label=label)
+        history.log(c, part['id'], user, 'cad_removed', **{k: removed[k] for k in COLUMNS})
         return {'ok': True}
     current = None
     if mapping_id:

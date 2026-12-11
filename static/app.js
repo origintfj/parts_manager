@@ -936,16 +936,27 @@ async function showPart(id) {
     '<h3>Change history <span class="muted">Latest 100 changes; stock adjustments are listed above</span></h3>' +
     (history.length
       ? table(
-          ['Time (UTC)', 'User', 'Change'],
+          ['Time (UTC)', 'User', 'Change', ''],
           history
             .map(
               (e) =>
-                `<tr><td>${esc(e.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(e.username) || '—'}</td><td>${esc(describeChange(e))}</td></tr>`
+                `<tr><td>${esc(e.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(e.username) || '—'}</td><td>${e.details.undo_of ? '<span class="muted">Undo:</span> ' : ''}${esc(describeChange(e))}${e.undone_by ? `<div class="muted">Undone by ${esc(e.undone_by)}</div>` : ''}</td><td>${e.can_undo ? `<button data-undo="${e.id}">Undo</button>` : ''}</td></tr>`
             )
             .join('')
         )
       : '<p class="muted">No changes recorded since the change log was added.</p>');
   $('#dialog-body').append(section);
+  section.querySelectorAll('[data-undo]').forEach(
+    (b) =>
+      (b.onclick = () =>
+        guard(async () => {
+          if (!confirm('Undo this change? The undo is recorded in the change history.')) return;
+          await save({ action: 'undo', id: Number(b.dataset.undo) });
+          await refresh();
+          await showPart(id);
+          toast('Change undone');
+        }))
+  );
 }
 async function cadShowPart(id) {
   await inventoryShowPart(id);

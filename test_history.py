@@ -147,6 +147,9 @@ class HistoryTests(unittest.TestCase):
         log = self.call('GET', '/api/history?ipn=RES-000000-01')[1]
         self.assertEqual([e['event'] for e in log], ['deleted', 'attachment_added', 'created'])
         self.assertEqual(log[0]['details']['attachments'], ['a.pdf'])
+        # It may reuse the deleted draft's id, but not its history.
+        self.assertEqual(rev2['id'], rev1['id'])
+        self.assertEqual([e['event'] for e in rev2['part']['history']], ['created'])
         # A deleted part number is never allocated again, even after deleting the newest.
         new = self.act(self.admin, action='part', prefix_id=1, description='x')['id']
         self.act(self.admin, action='delete_part', id=new)

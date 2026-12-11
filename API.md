@@ -169,7 +169,9 @@ open to drafters), `can_change`, `allowed`, and:
 - `used_in` — BOMs that include this part `[{"part_id", "ipn", "lifecycle", "quantity", "refs"}]`
 - `revisions` — all revisions of this part number `[{"id", "ipn", "revision", "lifecycle"}]`
 - `recent_movements` — latest 20 stock adjustments
-- `history` — latest 50 change-log entries, newest first (see `GET /api/history`)
+- `history` — latest 50 change-log entries, newest first (see `GET /api/history`), each with
+  `can_undo` (whether you can undo it now, see the `undo` action) and `undone_by` (the username
+  that undid it, or null). Entries that are themselves undos have `details.undo_of`.
 - `deleted_attachments` — administrators only: deleted files that can be restored
 
 ### Other reads
@@ -256,6 +258,12 @@ revision.
 | `delete_attachment`  | `id` of the attachment | Removes it from the part. The file is kept so an administrator can restore it. |
 | `restore_attachment` | `id` of the attachment | Administrators only. |
 
+### Undo
+
+| Action | Fields | Notes |
+| ------ | ------ | ----- |
+| `undo` | `id` of a change-log entry (from `history`) | Reverses that one change on a draft by applying the opposite action, which needs the same permission as doing it by hand. Refused if the part is no longer a draft, or if something changed the same field or row since (undo that first). The reversal is logged as normal entries with `details.undo_of`; undo one of those to redo. Not undoable: `created`, `deleted`, `lifecycle`, `bom_created`, `bom_assigned`, and some entries logged before undo was added. `bom_cleared` (a CSV replace import) can be undone once the BOM is empty again. |
+
 ## Bulk import: `POST /api/import`
 
 Imports CSV text in two steps: preview, then confirm with the preview's digest. Nothing is
@@ -306,7 +314,8 @@ can edit; this works for any part. Files are the exception: add a datasheet to a
 part directly with `POST /api/upload`.
 
 **Clean up a mistake**: delete a wrong file with `delete_attachment`. Delete a draft you
-created by mistake with `delete_part`. Both are recorded in the change history.
+created by mistake with `delete_part`. Both are recorded in the change history. To reverse
+any other change to a draft, `undo` its change-log entry.
 
 **Ready for release**: Drafters cannot release. Tell a person which part numbers are ready;
 an Editor or Administrator releases them (components before the assemblies that use them).

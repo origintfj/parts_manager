@@ -9,6 +9,7 @@ import history
 import lifecycle
 import permissions
 import structure
+import undo
 
 # Specification fields copied by duplicate and new revision.
 SPEC_FIELDS = [
@@ -116,8 +117,10 @@ def save_part(c, d, user, origin=None):
     if supplier or sku:
         if not supplier:
             raise ValueError('Enter a supplier name for the stock code.')
-        insert(c, 'offers', {'part_id': part_id, 'supplier': supplier, 'sku': sku})
-        history.log(c, part_id, user, 'supplier_added', supplier=supplier, sku=sku)
+        offer_id = insert(c, 'offers', {'part_id': part_id, 'supplier': supplier, 'sku': sku})
+        history.log(
+            c, part_id, user, 'supplier_added', offer_id=offer_id, supplier=supplier, sku=sku
+        )
     return {'id': part_id}
 
 
@@ -224,8 +227,8 @@ def add_offer(c, d, user):
     }
     begin(c)
     lifecycle.part(c, offer['part_id'])
-    insert(c, 'offers', offer)
-    history.log(c, offer.pop('part_id'), user, 'supplier_added', **offer)
+    offer_id = insert(c, 'offers', offer)
+    history.log(c, offer.pop('part_id'), user, 'supplier_added', offer_id=offer_id, **offer)
     return {'ok': True}
 
 
@@ -235,9 +238,8 @@ def remove_offer(c, d, user):
     if not offer:
         raise ValueError('Supplier entry not found.')
     c.execute('DELETE FROM offers WHERE id=?', (offer['id'],))
-    history.log(
-        c, offer['part_id'], user, 'supplier_removed', supplier=offer['supplier'], sku=offer['sku']
-    )
+    fields = {k: offer[k] for k in ('supplier', 'sku', 'price', 'currency', 'url')}
+    history.log(c, offer['part_id'], user, 'supplier_removed', **fields)
     return {'ok': True}
 
 
@@ -358,7 +360,7 @@ def delete_attachment(c, d, user):
         'WHERE id=?',
         (user['id'] if user else None, row['id']),
     )
-    history.log(c, row['part_id'], user, 'attachment_deleted', name=row['name'])
+    history.log(c, row['part_id'], user, 'attachment_deleted', id=row['id'], name=row['name'])
     return {'ok': True}
 
 
@@ -368,7 +370,7 @@ def restore_attachment(c, d, user):
     if not row['deleted']:
         raise ValueError('This file is not deleted.')
     c.execute('UPDATE attachments SET deleted=NULL,deleted_by=NULL WHERE id=?', (row['id'],))
-    history.log(c, row['part_id'], user, 'attachment_restored', name=row['name'])
+    history.log(c, row['part_id'], user, 'attachment_restored', id=row['id'], name=row['name'])
     return {'ok': True}
 
 
@@ -385,6 +387,7 @@ ACTIONS = {
     'delete_part': delete_part,
     'delete_attachment': delete_attachment,
     'restore_attachment': restore_attachment,
+    'undo': lambda c, d, user: undo.undo(c, d, user, mutate),
     'lifecycle': lifecycle.action,
     'assembly_bom': lifecycle.action,
     'settings': structure.configure,
@@ -427,6 +430,7 @@ PART_TARGETS = {
     'restore_attachment': lambda c, d: scalar(
         c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
     ),
+    'undo': lambda c, d: scalar(c, 'SELECT part_id FROM part_history WHERE id=?', d['id']),
 }
 # The permission (see permissions.allowed) each action needs on the part it targets.
 ACTION_PERMISSIONS = {
@@ -473,6 +477,8 @@ def check_permission(c, d, user):
     action = d['action']
     if action == 'part' and not d.get('id'):
         return  # Creating a part; viewers are refused before this.
+    if action == 'undo':
+        return  # The opposite action is checked when undo applies it.
     permission = ACTION_PERMISSIONS.get(action)
     if permission:
         permissions.require(c, user, PART_TARGETS[action](c, d), permission)

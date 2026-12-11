@@ -106,8 +106,23 @@ def run(c, d, user, mutate):
                 )
             ]
             if d['mode'] == 'replace':
+                cleared = [
+                    dict(r)
+                    for r in c.execute(
+                        'SELECT p.ipn AS part,l.quantity,l.refs FROM lines l '
+                        'JOIN parts p ON p.id=l.part_id WHERE bom_id=? ORDER BY p.ipn',
+                        (bom,),
+                    )
+                ]
                 c.execute('DELETE FROM lines WHERE bom_id=?', (bom,))
-                history.log(c, owner['id'], user, 'bom_cleared', reason='CSV import (replace)')
+                history.log(
+                    c,
+                    owner['id'],
+                    user,
+                    'bom_cleared',
+                    reason='CSV import (replace)',
+                    lines=cleared,
+                )
         for number, row in records:
             c.execute('SAVEPOINT csv_row')
             try:

@@ -3,6 +3,7 @@
 import cad
 import history
 import permissions
+import undo
 
 PART_SELECT = """
 SELECT p.*, f.code AS prefix, u.username AS created_by_name,
@@ -183,7 +184,7 @@ def detail(c, user, part_id):
         'LEFT JOIN users u ON u.id=m.user_id WHERE m.part_id=? ORDER BY m.id DESC LIMIT 20',
         part_id,
     )
-    part['history'] = history.entries(c, part_id=part_id, limit=50)
+    part['history'] = undo.mark(user, r, history.entries(c, part_id=part_id, limit=50))
     return part
 
 
