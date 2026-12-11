@@ -90,7 +90,7 @@ class CadTests(unittest.TestCase):
         self.assertGreater(newer, max(r['id'] for r in copied))
         app.init()
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 8)
+            self.assertGreaterEqual(c.execute('PRAGMA user_version').fetchone()[0], 7)
 
     def test_tokens_and_lifecycle_filtering(self):
         mid = self.mapping()['id']

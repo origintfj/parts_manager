@@ -1,4 +1,9 @@
-"""Revision-scoped CAD mappings and isolated read-only KiCad token access."""
+"""Revision-scoped CAD mappings, and tokens: read-only KiCad tokens and personal API tokens.
+
+Both kinds live in api_tokens, told apart by scope. A KiCad token only works on
+/kicad-api/; an API token (scope 'api') acts as its user, with that user's role,
+on /api/ and only through `Authorization: Bearer <token>`.
+"""
 
 import hashlib
 import re
@@ -43,6 +48,22 @@ def migrate(c):
         )
     if c.execute('PRAGMA user_version').fetchone()[0] < 7:
         c.execute('PRAGMA user_version=7')
+
+
+def migrate_scopes(c):
+    """Schema 9: API tokens alongside KiCad tokens, and when each token was last used."""
+    if c.execute('PRAGMA user_version').fetchone()[0] >= 9:
+        return
+    c.execute(
+        "ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'kicad' "
+        "CHECK(scope IN ('kicad','api'))"
+    )
+    c.execute('ALTER TABLE api_tokens ADD COLUMN last_used INTEGER')
+    c.execute('PRAGMA user_version=9')
+    c.commit()
+
+
+TOKEN_SCOPES = ('kicad', 'api')
 
 
 def mappings(c, part_id):
@@ -93,17 +114,22 @@ def action(c, d, user):
         days = int(d.get('days', 365))
         if str(days) != str(d.get('days', 365)) or not 0 <= days <= 3650:
             raise ValueError('Token lifetime must be 0–3650 days; 0 means never expires.')
+        scope = d.get('scope', 'kicad')
+        if scope not in TOKEN_SCOPES:
+            raise ValueError('Token scope must be kicad or api.')
         token = secrets.token_urlsafe(32)
         now = int(time.time())
         cur = c.execute(
-            'INSERT INTO api_tokens(user_id,name,token_hash,include_drafts,created,expires) VALUES (?,?,?,?,?,?)',
+            'INSERT INTO api_tokens(user_id,name,token_hash,include_drafts,created,expires,scope) '
+            'VALUES (?,?,?,?,?,?,?)',
             (
                 user['id'],
                 name,
                 hashlib.sha256(token.encode()).hexdigest(),
-                flag(d, 'include_drafts'),
+                flag(d, 'include_drafts') if scope == 'kicad' else 0,
                 now,
                 0 if days == 0 else now + days * 86400,
+                scope,
             ),
         )
         return {'id': cur.lastrowid, 'token': token}
@@ -132,6 +158,10 @@ def action(c, d, user):
             raise ValueError('Select a CAD mapping.')
         c.execute('DELETE FROM cad_mappings WHERE id=?', (mapping_id,))
         return {'ok': True}
+    if mapping_id:
+        # Fields left out of the request keep their current values.
+        current = c.execute('SELECT * FROM cad_mappings WHERE id=?', (mapping_id,)).fetchone()
+        d = {**{key: current[key] for key in COLUMNS}, **d}
     values = {key: text(d, key, key in ('label', 'symbol', 'reference')) for key in COLUMNS[:6]}
     for key in ('symbol', 'footprint'):
         if values[key] and not re.fullmatch(r'[^:\s]+:[^:\s]+', values[key]):
@@ -164,24 +194,42 @@ def action(c, d, user):
     return {'id': mapping_id}
 
 
-def tokens(c, user):
+def tokens(c, user, scope='kicad'):
     return [
         dict(r)
         for r in c.execute(
-            'SELECT id,name,include_drafts,created,expires,revoked FROM api_tokens WHERE user_id=? ORDER BY id DESC',
-            (user['id'],),
+            'SELECT id,name,scope,include_drafts,created,expires,revoked,last_used '
+            'FROM api_tokens WHERE user_id=? AND scope=? ORDER BY id DESC',
+            (user['id'], scope),
         )
     ]
 
 
+LIVE_TOKEN = """SELECT t.*, t.id AS token_id FROM api_tokens t JOIN users u ON u.id=t.user_id
+    WHERE t.token_hash=? AND t.scope=? AND t.revoked=0 AND (t.expires=0 OR t.expires>?)
+    AND u.active=1"""
+
+
 def authenticate(c, header):
+    """KiCad token from `Authorization: Token <token>`, or None."""
     if not header.startswith('Token ') or len(header) > 256:
         return None
     digest = hashlib.sha256(header[6:].encode()).hexdigest()
-    return c.execute(
-        'SELECT t.* FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.revoked=0 AND (t.expires=0 OR t.expires>?) AND u.active=1',
-        (digest, int(time.time())),
-    ).fetchone()
+    return c.execute(LIVE_TOKEN, (digest, 'kicad', int(time.time()))).fetchone()
+
+
+def authenticate_api(c, header):
+    """The user behind `Authorization: Bearer <api token>`, or None."""
+    if not header.startswith('Bearer ') or len(header) > 256:
+        return None
+    digest = hashlib.sha256(header[7:].encode()).hexdigest()
+    now = int(time.time())
+    token = c.execute(LIVE_TOKEN, (digest, 'api', now)).fetchone()
+    if not token:
+        return None
+    c.execute('UPDATE api_tokens SET last_used=? WHERE id=?', (now, token['id']))
+    user = dict(c.execute('SELECT * FROM users WHERE id=?', (token['user_id'],)).fetchone())
+    return {**user, 'token_id': token['id']}
 
 
 SELECT = """SELECT m.*,p.ipn,p.description,p.manufacturer,p.mpn,p.lifecycle,p.prefix_id,p.parameters

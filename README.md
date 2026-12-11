@@ -5,10 +5,15 @@ revisions, stock by location, suppliers, attachments, nested BOMs and a read-onl
 library API. It is a single Python process using only the standard library and SQLite,
 packaged to run with Docker Compose on a NAS (written for Synology, works on any Docker host).
 
+**Scripts and AI agents:** everything can be done over a token-authenticated JSON API
+without the web interface. See [Using it from scripts and AI agents](#using-it-from-scripts-and-ai-agents)
+and the full reference in [API.md](API.md).
+
 - [Installation](#installation)
 - [First-time setup](#first-time-setup)
 - [Configuration reference](#configuration-reference)
 - [Using Parts Manager](#using-parts-manager)
+- [Using it from scripts and AI agents](#using-it-from-scripts-and-ai-agents)
 - [Where the data lives](#where-the-data-lives)
 - [Moving the data to another folder](#moving-the-data-to-another-folder)
 - [Backup, restore and upgrades](#backup-restore-and-upgrades)
@@ -209,6 +214,46 @@ same nicknames. Tokens are read-only and can only read the catalogue (not stock,
 attachments or accounts). Revoke tokens from the same screen. Obsolete parts disappear from
 KiCad's chooser but existing designs can still resolve them.
 
+## Using it from scripts and AI agents
+
+Agents use the same accounts and roles as people, through the HTTP API in [API.md](API.md):
+
+1. **Create a user for the agent** (as an administrator):
+   1. In the sidebar, click **Users**, then **+ Add user**.
+   2. Enter a username such as `parts-agent` and a password. You need the password once, to
+      sign in and create the token.
+   3. Choose the **Role**. For an agent that proposes new parts for a person to review,
+      choose **Drafter**: it can create parts and fill them in (suppliers, stock,
+      attachments, BOMs, KiCad mappings), but only parts it created, and it cannot release
+      anything. An Editor or Administrator reviews and releases its parts. Choose **Read
+      only** for an agent that only looks things up, or **Editor** to let it change any part
+      and release parts.
+   4. Leave **Status** as Active and save.
+2. **Create the agent's API token:**
+   1. In the sidebar, click **Switch user** and sign in as the agent's user.
+   2. Click **My account**. Under **API tokens**, enter a name (e.g. `Parts agent`) and an
+      expiry in days (`0` means it never expires), then click **Create API token**.
+   3. Copy the token straight away; it is shown only once. If you lose it, revoke it and
+      create a new one.
+   4. Click **Switch user** to sign back in as yourself.
+3. **Give the agent** the token, the app's address (e.g. `http://nas.home.arpa:8085`) and
+   [API.md](API.md). Keep the token private, like a password; for example, pass it to the agent
+   in an environment variable such as `PARTS_TOKEN` rather than pasting it into prompts or files
+   that are shared.
+4. The agent sends `Authorization: Bearer <token>` with every request. It starts with
+   `GET /api/me` (its role and permissions), searches with `GET /api/parts?search=…`, reads a
+   part with `GET /api/parts/RES-000012-00`, and makes changes with `POST /api/action`.
+   Every change returns the updated part.
+
+[API.md](API.md) documents every endpoint and action with examples, the permission rules,
+error responses and step-by-step recipes; give it to the agent to read. Tokens can be given
+an expiry and revoked at any time from the same screen; **Last used** shows whether the agent
+is active. Disabling the user stops all of its tokens. A token cannot change passwords or
+create other tokens.
+
+Use HTTPS (via the NAS reverse proxy) if the agent reaches the app over an untrusted network:
+the token is sent with every request.
+
 ## Where the data lives
 
 Everything the app stores is in one folder — `./data` next to `compose.yaml` unless you set
@@ -351,9 +396,11 @@ the app.
 | `lifecycle.py`    | Draft/Active/Obsolete transitions and part-owned BOMs                   |
 | `structure.py`    | Where-used and BOM expansion, company settings and logo checks          |
 | `csv_imports.py`  | Parts and BOM CSV import with preview                                   |
-| `cad.py`          | CAD mappings, KiCad API tokens and the KiCad HTTP library API           |
+| `cad.py`          | CAD mappings, KiCad and personal API tokens, and the KiCad HTTP library API |
+| `catalogue.py`    | Search and full part details for the agent API (`/api/me`, `/api/parts`) |
 | `static/`         | Browser UI (`index.html`, `app.js`, `style.css`, login page)            |
 | `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
+| `API.md`          | HTTP API reference for scripts and AI agents                            |
 
 All browser changes go through `POST /api/action` with an `action` field (see `ACTIONS` in
 `parts.py`). Drafter ownership rules are enforced in `parts.py` (`check_drafter`); the

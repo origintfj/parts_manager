@@ -21,7 +21,10 @@ let state = { parts: [], boms: [], prefixes: [], users: [], me: {} },
 // The server enforces the same rules; these only hide controls that would fail.
 function canChange(p) {
   const role = state.me.role;
-  return !!p && (role === 'admin' || role === 'editor' || (role === 'drafter' && p.created_by === state.me.id));
+  return (
+    !!p &&
+    (role === 'admin' || role === 'editor' || (role === 'drafter' && p.created_by === state.me.id))
+  );
 }
 const canChangeLifecycle = () => state.me.role === 'admin' || state.me.role === 'editor';
 function toast(s) {
@@ -293,7 +296,9 @@ async function baseShowBom(id) {
           }))
     );
   };
-  const owner = state.parts.find((x) => x.id === state.boms.find((b) => b.id === Number(id))?.assembly_id);
+  const owner = state.parts.find(
+    (x) => x.id === state.boms.find((b) => b.id === Number(id))?.assembly_id
+  );
   $('#build-count').oninput = () => {
     draw();
     if (!canChange(owner))
@@ -424,10 +429,25 @@ $('#nav-prefixes').onclick = () => {
   view = 'prefixes';
   render();
 };
-$('#nav-account').onclick = () => {
+async function showAccount() {
+  const tokens = await api('/api/tokens?scope=api'),
+    date = (t) => (t ? new Date(t * 1000).toLocaleString() : '—');
   open(
     'My account',
-    `<p>Signed in as <strong>${esc(state.me.username)}</strong> · ${esc(state.me.role)}</p><form id="password-form"><div class="grid">${field('Current password (leave blank if already empty)', 'current_password', '', 'password', false)}${field(passwordLabel('New password'), 'password', '', 'password', !state.password_policy.allow_empty)}${emptyPasswordControl()}</div><p class="muted">After changing your password, sign in again. Use Switch user in the sidebar to change accounts.</p><div class="actions"><button type="submit" class="primary">Change password</button></div></form>`
+    `<p>Signed in as <strong>${esc(state.me.username)}</strong> · ${esc(state.me.role)}</p><form id="password-form"><div class="grid">${field('Current password (leave blank if already empty)', 'current_password', '', 'password', false)}${field(passwordLabel('New password'), 'password', '', 'password', !state.password_policy.allow_empty)}${emptyPasswordControl()}</div><p class="muted">After changing your password, sign in again. Use Switch user in the sidebar to change accounts.</p><div class="actions"><button type="submit" class="primary">Change password</button></div></form>` +
+      `<h3>API tokens</h3><p class="muted">For scripts and AI agents. A token acts as you, with your role (${esc(state.me.role)}), through the HTTP API described in API.md. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. Anyone holding it can do what you can, so keep it private and revoke it when no longer needed.</p>${
+        tokens.length
+          ? table(
+              ['Name', 'Created', 'Expires', 'Last used', 'Status', ''],
+              tokens
+                .map((t) => {
+                  const live = !t.revoked && (t.expires === 0 || t.expires > Date.now() / 1000);
+                  return `<tr><td>${esc(t.name)}</td><td>${esc(date(t.created))}</td><td>${t.expires === 0 ? 'Never' : esc(date(t.expires))}</td><td>${esc(date(t.last_used))}</td><td>${t.revoked ? 'Revoked' : live ? 'Active' : 'Expired'}</td><td>${live ? `<button data-revoke-api-token="${t.id}">Revoke</button>` : ''}</td></tr>`;
+                })
+                .join('')
+            )
+          : '<p>No API tokens yet.</p>'
+      }<form id="api-token-form"><div class="grid">${field('Token name (e.g. Parts agent)', 'name', '', 'text', true)}${field('Expires after (days, 0 = never; max 3650)', 'days', 90, 'number', true)}</div><div class="actions"><button type="submit">Create API token</button></div></form><div id="api-token-result"></div>`
   );
   $('#password-form').onsubmit = (e) =>
     guard(async () => {
@@ -436,7 +456,32 @@ $('#nav-account').onclick = () => {
       $('#dialog').close();
       location.reload();
     });
-};
+  document.querySelectorAll('[data-revoke-api-token]').forEach(
+    (b) =>
+      (b.onclick = () =>
+        guard(async () => {
+          if (!confirm('Revoke this API token? Anything using it will stop working.')) return;
+          await save({ action: 'token_revoke', id: Number(b.dataset.revokeApiToken) });
+          await showAccount();
+        }))
+  );
+  $('#api-token-form').onsubmit = (e) =>
+    guard(async () => {
+      e.preventDefault();
+      const f = e.target;
+      const r = await save({
+        action: 'token_create',
+        scope: 'api',
+        name: f.elements.name.value,
+        days: f.elements.days.value,
+      });
+      f.hidden = true;
+      $('#api-token-result').innerHTML =
+        `<p><strong>Copy this token now; it is shown only once.</strong></p><label class="field">API token<input readonly value="${esc(r.token)}"></label><p class="muted">API address: <code>${esc(location.origin)}/api/</code></p><div class="actions"><button id="api-token-done">Done</button></div>`;
+      $('#api-token-done').onclick = () => guard(showAccount);
+    });
+}
+$('#nav-account').onclick = () => guard(showAccount);
 
 function matchesLifecycle(p) {
   const f = $('#lifecycle-filter').value;

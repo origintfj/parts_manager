@@ -13,15 +13,16 @@ import secrets
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import accounts
 import cad
+import catalogue
 import csv_imports
 import lifecycle
 import sessions
 import structure
-from parts import mutate, require_own_part
+from parts import affected_part, mutate, require_own_part
 
 DATA = Path(os.environ.get('DATA_DIR', './data'))
 STATIC = Path(__file__).parent / 'static'
@@ -55,6 +56,8 @@ PARTS_WITH_QUANTITY = (
 )
 # Actions a read-only account may still perform on its own account and tokens.
 VIEWER_ACTIONS = ('password', 'token_create', 'token_revoke')
+# Account actions that need a signed-in browser session, not an API token.
+SESSION_ONLY_ACTIONS = ('password', 'token_create', 'token_revoke')
 
 
 class Connection(sqlite3.Connection):
@@ -108,7 +111,8 @@ def init():
     """Create the data folder and database, then apply any pending migrations in order.
 
     PRAGMA user_version records the schema version: 2 accounts/numbering, 3 lifecycle,
-    4 settings, 5 unified parts, 7 CAD mappings and API tokens, 8 drafter role.
+    4 settings, 5 unified parts, 7 CAD mappings and KiCad tokens, 8 drafter role,
+    9 personal API tokens.
     """
     accounts.password_policy()  # Fail clearly on invalid installation policy.
     DATA.mkdir(parents=True, exist_ok=True)
@@ -124,6 +128,7 @@ def init():
             c.execute('PRAGMA user_version=5')
         cad.migrate(c)
         accounts.migrate_drafter(c)
+        cad.migrate_scopes(c)
 
 
 def rows(c, sql, args=()):
@@ -181,7 +186,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, path.read_bytes(), mime, extra)
 
     def auth(self):
+        """Sign in from an API token (`Authorization: Bearer`) or the browser session cookie."""
+        header = self.headers.get('Authorization', '')
         with connect() as c:
+            if header.startswith('Bearer '):
+                self.user = cad.authenticate_api(c, header)
+                if not self.user:
+                    self.send_error_json(401, 'Invalid, expired or revoked API token.')
+                    return False
+                return True
             self.user = sessions.authenticate(c, self.headers.get('Cookie', ''))
         if self.user:
             return True
@@ -207,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(STATIC / name, mime)
         if url.path.startswith('/attachment/'):
             route = Handler.get_attachment
+        elif url.path.startswith('/api/parts/'):
+            route = Handler.get_part_detail
         else:
             route = self.GET_ROUTES.get(url.path)
         if not route:
@@ -255,7 +270,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(cad.mappings(c, int(qs['part_id'][0])))
 
     def get_tokens(self, c, qs, path):
-        self.send_json(cad.tokens(c, self.user))
+        self.send_json(cad.tokens(c, self.user, qs.get('scope', ['kicad'])[0]))
+
+    def get_me(self, c, qs, path):
+        self.send_json(catalogue.me(self.user))
+
+    def get_prefixes(self, c, qs, path):
+        self.send_json(catalogue.prefixes(c))
+
+    def get_parts(self, c, qs, path):
+        self.send_json(catalogue.search(c, self.user, qs))
+
+    def get_part_detail(self, c, qs, path):
+        key = unquote(path.removeprefix('/api/parts/'))
+        self.send_json(catalogue.detail(c, self.user, catalogue.find(c, key)))
 
     def get_state(self, c, qs, path):
         is_admin = self.user['role'] == 'admin'
@@ -324,6 +352,9 @@ class Handler(BaseHTTPRequestHandler):
         '/api/structure': get_structure,
         '/api/cad': get_cad,
         '/api/tokens': get_tokens,
+        '/api/me': get_me,
+        '/api/prefixes': get_prefixes,
+        '/api/parts': get_parts,
         '/api/state': get_state,
         '/api/part': get_part,
         '/api/bom': get_bom,
@@ -339,15 +370,17 @@ class Handler(BaseHTTPRequestHandler):
         signing_in = url.path in ('/api/login', '/api/logout')
         if not signing_in and not self.auth():
             return
-        # Cross-site request forgery protection: the app's own fetch() calls send
-        # this custom header, which a form on another site cannot.
-        if self.headers.get('X-Parts-Request') != '1':
-            return self.send_error_json(403, 'Request rejected.')
-        if self.headers.get('Sec-Fetch-Site') == 'cross-site':
-            return self.send_error_json(403, 'Cross-site request rejected.')
-        origin = self.headers.get('Origin')
-        if origin and urlparse(origin).netloc != self.headers.get('Host'):
-            return self.send_error_json(403, 'Cross-origin request rejected.')
+        # Cross-site request forgery protection for cookie sessions: the app's own
+        # fetch() calls send this custom header, which a form on another site cannot.
+        # Browsers never add a Bearer token by themselves, so token requests skip it.
+        if not self.via_token():
+            if self.headers.get('X-Parts-Request') != '1':
+                return self.send_error_json(403, 'Request rejected.')
+            if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+                return self.send_error_json(403, 'Cross-site request rejected.')
+            origin = self.headers.get('Origin')
+            if origin and urlparse(origin).netloc != self.headers.get('Host'):
+                return self.send_error_json(403, 'Cross-origin request rejected.')
         self.stored = None  # File written by this request, removed if it fails.
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -397,6 +430,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('Expected an object.')
         return d
 
+    def via_token(self):
+        return bool(self.user and self.user.get('token_id'))
+
     def require_writer(self):
         if self.user['role'] == 'viewer':
             raise PermissionError('Read-only account.')
@@ -443,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_upload(self, c, body, qs):
         self.require_writer()
-        part = int(qs['part_id'][0])
+        part = catalogue.find(c, qs['part_id'][0])
         name = qs['name'][0].replace('\\', '/').split('/')[-1]
         if not name or len(name) > 255:
             raise ValueError('Invalid filename.')
@@ -454,18 +490,28 @@ class Handler(BaseHTTPRequestHandler):
         require_own_part(c, self.user, part)
         self.stored = DATA / 'attachments' / secrets.token_hex(24)
         self.stored.write_bytes(body)
-        c.execute(
+        attachment_id = c.execute(
             'INSERT INTO attachments(part_id,name,stored) VALUES (?,?,?)',
             (part, name, self.stored.name),
-        )
-        return {'ok': True}
+        ).lastrowid
+        return {'ok': True, 'id': attachment_id, 'part': catalogue.detail(c, self.user, part)}
 
     def post_action(self, c, body, qs):
         d = self.json_body(body)
         self.action = d.get('action')
         if self.user['role'] == 'viewer' and self.action not in VIEWER_ACTIONS:
             raise PermissionError('Read-only account.')
-        return mutate(c, d, self.user)
+        if self.via_token() and self.action in SESSION_ONLY_ACTIONS:
+            raise PermissionError(
+                'Change passwords and tokens in the web interface, not with an API token.'
+            )
+        before = affected_part(c, d)
+        result = mutate(c, d, self.user)
+        # Return the part as it is now, so callers need not fetch it again.
+        part_id = affected_part(c, d, result) or before
+        if part_id:
+            result = {**result, 'part': catalogue.detail(c, self.user, part_id)}
+        return result
 
     POST_ROUTES = {
         '/api/login': post_login,
@@ -476,6 +522,7 @@ class Handler(BaseHTTPRequestHandler):
         '/api/action': post_action,
     }
     action = None
+    user = None
 
 
 if __name__ == '__main__':

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **API for scripts and AI agents** (see API.md): personal API tokens under My account
+  (`Authorization: Bearer`), acting with the user's role; `GET /api/me`, `GET /api/prefixes`,
+  `GET /api/parts` (search and filters) and `GET /api/parts/{part number or id}` (full details
+  including stock, suppliers, attachments, BOM, CAD mappings, where used and revisions).
+- Actions and uploads that change a part return the updated part; uploads accept a part number.
+- Editing a part or CAD mapping keeps fields that are left out of the request.
+- Schema version 9: tokens have a scope (`kicad` or `api`) and record when they were last used.
+  Existing tokens stay KiCad tokens.
 - New **Drafter** role: can create parts (always Draft) and change only parts they created
   (specification, BOM, CAD mappings, stock, suppliers, attachments, new revision, duplicate,
   CSV import). Drafters cannot release or obsolete parts. Like every role, they see all parts.

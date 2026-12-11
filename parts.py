@@ -82,10 +82,12 @@ def save_part(c, d, user):
             raise ValueError(
                 'Released or obsolete specifications are locked. Create a new revision.'
             )
-        current = c.execute('SELECT ipn FROM parts WHERE id=?', (d['id'],)).fetchone()
+        current = c.execute('SELECT * FROM parts WHERE id=?', (d['id'],)).fetchone()
         if not current:
             raise ValueError('Part not found.')
-        d = {**d, 'ipn': current['ipn']}
+        # Fields left out of the request keep their current values.
+        kept = {k: current[k] for k in [*TEXT_FIELDS, 'minimum']}
+        d = {**kept, **d, 'ipn': current['ipn']}
     else:
         ipn, prefix_id, number, revision = accounts.allocate(c, d)
         d = {**d, 'ipn': ipn}
@@ -280,8 +282,8 @@ def scalar(c, sql, arg):
     return row[0] if row else None
 
 
-# For each action a drafter may perform on an existing part: how to find that part.
-DRAFTER_TARGETS = {
+# For each action on an existing part: how to find that part from the request.
+PART_TARGETS = {
     'part': lambda c, d: d['id'],
     'duplicate': lambda c, d: d['source_id'],
     'revision': lambda c, d: d['id'],
@@ -295,9 +297,29 @@ DRAFTER_TARGETS = {
     ),
     'cad_save': lambda c, d: d['part_id'],
     'cad_remove': lambda c, d: d['part_id'],
+    'lifecycle': lambda c, d: d['id'],
 }
 # Actions about the drafter's own account, allowed as for every role.
 DRAFTER_SELF_SERVICE = ('password', 'token_create', 'token_revoke')
+
+
+CREATING_ACTIONS = ('part', 'duplicate', 'revision')
+
+
+def affected_part(c, d, result=None):
+    """The id of the part an action changed or created, or None. Never raises.
+
+    Called before the action (to find e.g. the part of an offer about to be removed)
+    and after it with its result (for parts the action created).
+    """
+    action = d.get('action')
+    if result and action in CREATING_ACTIONS and isinstance(result.get('id'), int):
+        return result['id']
+    try:
+        target = PART_TARGETS.get(action)
+        return int(target(c, d)) if target else None
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def require_own_part(c, user, part_id):
@@ -315,7 +337,7 @@ def check_drafter(c, d, user):
         return
     if action == 'lifecycle':
         raise PermissionError('Only editors and administrators can release or obsolete parts.')
-    target = DRAFTER_TARGETS.get(action)
+    target = PART_TARGETS.get(action)
     if not target:
         raise PermissionError('Drafters cannot do this. Ask an editor or administrator.')
     require_own_part(c, user, target(c, d))

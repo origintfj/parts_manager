@@ -1,0 +1,273 @@
+# Parts Manager HTTP API
+
+This guide is for scripts and AI agents that read and change the parts catalogue without
+the web interface. Everything the web interface does is available here. Requests and
+responses are JSON over HTTP.
+
+## Quick start
+
+1. An administrator creates a user for the agent (sidebar → **Users** → Add user). For an
+   agent that should propose parts but not release them, choose the **Drafter** role.
+2. Sign in to the web interface as that user, open **My account**, and under **API tokens**
+   create a token. Copy it; it is shown only once.
+3. Give the agent the base URL and the token, for example:
+
+   ```bash
+   export PARTS_URL=http://nas.home.arpa:8085
+   export PARTS_TOKEN=paste-the-token-here
+   ```
+
+4. Check it works:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $PARTS_TOKEN" "$PARTS_URL/api/me"
+   ```
+
+   ```json
+   {"id": 4, "username": "parts-agent", "role": "drafter",
+    "permissions": {"create_parts": true, "change_parts": "own", "change_lifecycle": false, "admin": false},
+    "authenticated_with": "api_token"}
+   ```
+
+Every request needs the header `Authorization: Bearer <token>`. Requests that send JSON
+also need `Content-Type: application/json`. No cookies or other headers are needed.
+
+## Concepts
+
+- **Part number (IPN)** — allocated by the server as `PRE-NNNNNN-RR`: a three-letter
+  prefix, a six-digit number and a two-digit revision, e.g. `RES-000012-00`. You choose the
+  prefix; you cannot choose the number. Numbers are never reused and parts are never
+  deleted.
+- **Part id** — the numeric database id. Actions take ids (`id`, `part_id`); look one up from
+  a part number with `GET /api/parts/{part number}`.
+- **Revision** — each revision of a part number is a separate part with its own id,
+  specification, BOM and CAD mappings.
+- **Lifecycle** — `draft` → `active` (released) → `obsolete`, or `draft` → `obsolete`.
+  Only drafts can be edited: specification, BOM and CAD mappings are locked on release. To
+  change a released part, create a new revision. Stock, suppliers and attachments can be
+  changed in any state.
+- **BOM** — any draft part can have one BOM. Each line points to an exact part revision with a
+  quantity and reference designators. Nested BOMs are allowed; cycles are rejected. A part
+  with a BOM can only be released when every part in its BOM is active.
+
+## Roles and what the token may do
+
+A token acts as its user, with that user's current role. Disabling the user or revoking
+the token stops it immediately.
+
+| Role          | Read | Create parts | Change parts | Release / obsolete | Users, prefixes, settings |
+| ------------- | ---- | ------------ | ------------ | ------------------ | ------------------------- |
+| Administrator | all  | yes          | all          | yes                | yes                       |
+| Editor        | all  | yes          | all          | yes                | no                        |
+| Drafter       | all  | yes (draft)  | only parts this user created | no | no                |
+| Read only     | all  | no           | none         | no                 | no                        |
+
+"Change parts" covers editing the specification, stock, suppliers, attachments, BOM and CAD
+mappings, and creating a new revision or a duplicate *from* that part. Every user can see
+every part, including drafts. `GET /api/me` returns the permissions, and every part in a
+response has `can_change` telling you whether you may change it.
+
+A Drafter's parts stay in Draft until an Editor or Administrator releases them. Parts that
+existed before the Drafter role was added have no recorded creator, so no Drafter can change
+them.
+
+API tokens cannot change passwords or create or revoke tokens; do that in the web interface.
+
+## Responses and errors
+
+Successful requests return `200` with JSON. Actions that change a part return the whole part
+as it is afterwards under `"part"` (same shape as `GET /api/parts/{part}`), so there is no
+need to fetch it again.
+
+Errors return JSON `{"error": "message"}` with:
+
+| Status | Meaning                                                            |
+| ------ | ------------------------------------------------------------------ |
+| 400    | Invalid input, or not allowed in the part's state. Read `error`.   |
+| 401    | Missing, invalid, expired or revoked token, or disabled user.      |
+| 403    | Your role may not do this (e.g. a Drafter changing someone else's part). |
+| 404    | No such endpoint.                                                   |
+| 500    | Server problem; check the server logs.                              |
+
+A failed request changes nothing.
+
+## Reading
+
+### `GET /api/me`
+
+Your user, role and permissions (example above).
+
+### `GET /api/prefixes`
+
+```json
+[{"id": 1, "code": "RES", "description": "Resistors", "active": 1}]
+```
+
+Use the `id` of an active prefix as `prefix_id` when creating parts. Only administrators can
+create prefixes.
+
+### `GET /api/parts`
+
+Search the catalogue. All parameters are optional:
+
+| Parameter   | Meaning                                                                       |
+| ----------- | ----------------------------------------------------------------------------- |
+| `search`    | Words that must all appear (case-insensitive) in the part number, MPN, manufacturer, description, category, package, parameters or notes |
+| `prefix`    | Prefix code, e.g. `RES`                                                      |
+| `lifecycle` | `all` (default), `current` (draft + active), `draft`, `active` or `obsolete` |
+| `mine`      | `1` for parts created by you                                                 |
+| `limit`     | 1–500, default 100                                                           |
+| `offset`    | Skip this many results, default 0                                            |
+
+```bash
+curl -s -G -H "Authorization: Bearer $PARTS_TOKEN" "$PARTS_URL/api/parts" \
+  --data-urlencode "search=10k 0603" --data-urlencode "lifecycle=current"
+```
+
+```json
+{"total": 1, "limit": 100, "offset": 0, "parts": [
+  {"id": 12, "ipn": "RES-000003-00", "prefix": "RES", "revision": 0, "lifecycle": "active",
+   "description": "10k resistor", "manufacturer": "Yageo", "mpn": "RC0603FR-0710KL",
+   "category": "Passives", "package": "0603", "quantity": 400, "minimum": 100,
+   "created_by_name": "tom", "can_change": false}]}
+```
+
+Before creating a part, search by MPN to avoid duplicates.
+
+### `GET /api/parts/{part}`
+
+Everything about one part revision. `{part}` is a part number (case-insensitive) or id.
+
+```bash
+curl -s -H "Authorization: Bearer $PARTS_TOKEN" "$PARTS_URL/api/parts/RES-000003-00"
+```
+
+Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycle`,
+`description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum`,
+`quantity` (total stock), `created_by`, `created_by_name`, `can_change`, and:
+
+- `stock` — `[{"location", "quantity"}]`
+- `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url"}]`
+- `attachments` — `[{"id", "name", "download_url"}]`
+- `bom` — `null`, or `{"id", "lines": [{"line_id", "part_id", "ipn", "description", "lifecycle", "quantity", "refs"}]}`
+- `cad_mappings` — KiCad mappings `[{"id", "label", "symbol", "footprint", "value", "datasheet", "reference", "is_default", "enabled", "exclude_from_sim"}]`
+- `used_in` — BOMs that include this part `[{"part_id", "ipn", "lifecycle", "quantity", "refs"}]`
+- `revisions` — all revisions of this part number `[{"id", "ipn", "revision", "lifecycle"}]`
+- `recent_movements` — latest 20 stock adjustments
+
+### Other reads
+
+- `GET /attachment/{id}` — download an attachment (raw bytes).
+- `GET /api/where-used?id={part id}&all=1` — every assembly that uses the part, through all
+  levels (`all=1` includes other revisions of the same number).
+- `GET /api/structure?id={part id}&build={quantity}` — the expanded BOM tree and flattened
+  totals for building that many, compared with stock.
+- `GET /export.csv` — the whole catalogue as CSV.
+
+## Changing: `POST /api/action`
+
+Send a JSON object with an `action` and its fields:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $PARTS_TOKEN" -H "Content-Type: application/json" \
+  "$PARTS_URL/api/action" -d '{"action": "part", "prefix_id": 1, "description": "10k resistor"}'
+```
+
+Text fields are trimmed and may be up to 10,000 characters (1,000 for CAD mappings). When
+editing a part or CAD mapping, fields you leave out keep their current values.
+
+### Parts
+
+| Action      | Fields                                                                | Notes |
+| ----------- | --------------------------------------------------------------------- | ----- |
+| `part`      | **Create:** `prefix_id` (required), `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum` (whole number ≥ 0), optional `supplier` + `sku` to add a first supplier entry | Starts in Draft at revision 00. Returns `id` and `part` (with its new `ipn`). |
+| `part`      | **Edit:** `id` plus any of the fields above except `prefix_id`        | Draft only. |
+| `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM and CAD mappings (not stock, suppliers or files). |
+| `duplicate` | `source_id`, optional `prefix_id` and any specification field to override | New part number at revision 00, copying specification, BOM and CAD mappings. |
+| `lifecycle` | `id`, `lifecycle`: `active` or `obsolete`                             | Editors and administrators only. |
+
+### Stock and suppliers
+
+| Action         | Fields | Notes |
+| -------------- | ------ | ----- |
+| `stock`        | `part_id`, `location`, `delta` (non-zero whole number, + adds, − removes), `reason` | Stock cannot go below zero at a location. Recorded with your username. |
+| `offer`        | `part_id`, `supplier`, `currency` (e.g. `GBP`), optional `sku`, `price` (decimal ≥ 0, as a string), `url` (http/https) | Adds a supplier entry. |
+| `remove_offer` | `id` of the supplier entry | |
+
+### BOMs
+
+| Action         | Fields | Notes |
+| -------------- | ------ | ----- |
+| `assembly_bom` | `id` of a draft part | Creates the part's BOM (or returns the existing one). Returns the BOM `id`. |
+| `line`         | `bom_id`, `part_id` (the component), `quantity` (≥ 1), optional `refs` (e.g. `R1-R4`) | Adds a line, or replaces quantity and refs if that component is already in the BOM. Obsolete components cannot be added. |
+| `remove_line`  | `id` (the `line_id`) | |
+
+### KiCad mappings
+
+| Action       | Fields | Notes |
+| ------------ | ------ | ----- |
+| `cad_save`   | `part_id`, `label` (name), `symbol` (`Library:Symbol`, e.g. `Device:R`), `reference` (letters, e.g. `R`), optional `footprint` (`Library:Footprint`), `value`, `datasheet` (http/https URL), `is_default`, `enabled` (default true), `exclude_from_sim` (default false). Add `id` to edit an existing mapping. | Draft parts only. Returns the mapping `id`. |
+| `cad_remove` | `part_id`, `id` | |
+
+## Files: `POST /api/upload`
+
+Attach a file (up to 20 MB) by sending its raw bytes:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $PARTS_TOKEN" --data-binary @datasheet.pdf \
+  "$PARTS_URL/api/upload?part_id=RES-000003-00&name=datasheet.pdf"
+```
+
+`part_id` may be a part number or id; `name` is the file name shown to users. Returns the
+attachment `id` and the updated `part`.
+
+## Bulk import: `POST /api/import`
+
+Imports CSV text in two steps: preview, then confirm with the preview's digest. Nothing is
+saved or numbered until you confirm, and a confirmed import saves everything or nothing.
+CSV must be UTF-8, at most 1 MB and 500 rows.
+
+**Parts** — columns `prefix`, `description` (required), `manufacturer`, `manufacturer_pn`,
+`supplier`, `supplier_stock_code`, `package`, `parameters`, `notes`:
+
+```json
+{"kind": "parts", "csv": "prefix,description,manufacturer,manufacturer_pn\nRES,10k resistor,Yageo,RC0603FR-0710KL\n"}
+```
+
+**BOM** — add `"part_id"` (a draft part you may change) and `"mode"`: `"merge"` (update
+matching lines, keep others) or `"replace"`. Columns `part_number`, `quantity` (required),
+`references`.
+
+The preview returns `preview`, `errors` (by CSV row), `warnings` (possible duplicates) and
+`preview_digest`. If `errors` is empty, send the same request again with
+`"confirm": true, "preview_digest": "<digest>"`. If anything changed in between, confirming
+fails and you preview again.
+
+## Common tasks
+
+**Find a part, or create it if it doesn't exist**
+
+1. `GET /api/parts?search={mpn}`. If a matching part is found, use it.
+2. Otherwise `GET /api/prefixes` and pick the prefix that fits (ask a person if none does).
+3. `POST /api/action` `{"action": "part", "prefix_id": …, "description": …, "manufacturer": …, "mpn": …, "package": …, "parameters": …}`.
+   The response's `part.ipn` is the new part number.
+
+**Fill in a new part**
+
+- Supplier: `{"action": "offer", "part_id": ID, "supplier": "LCSC", "sku": "C25804", "price": "0.002", "currency": "USD", "url": "https://…"}`
+- KiCad: `{"action": "cad_save", "part_id": ID, "label": "Standard", "symbol": "Device:R", "footprint": "Resistor_SMD:R_0603_1608Metric", "value": "10k", "reference": "R"}`
+- Datasheet: `POST /api/upload?part_id=ID&name=datasheet.pdf`
+
+**Build a BOM for a board**
+
+1. Create the board part (`action: part`), then `{"action": "assembly_bom", "id": BOARD_ID}` → BOM id.
+2. For each component, find its id (`GET /api/parts/{part number}` or search) and add
+   `{"action": "line", "bom_id": BOM_ID, "part_id": COMPONENT_ID, "quantity": 4, "refs": "R1-R4"}`.
+   For many lines, use the BOM CSV import instead.
+3. Check it with `GET /api/structure?id=BOARD_ID&build=1`.
+
+**Change a released part**: `{"action": "revision", "id": ID}` creates a draft revision you
+can edit. As a Drafter this only works for parts you created; otherwise ask an Editor.
+
+**Ready for release**: Drafters cannot release. Tell a person which part numbers are ready;
+an Editor or Administrator releases them (components before the assemblies that use them).
