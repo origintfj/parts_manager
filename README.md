@@ -1,69 +1,177 @@
-# Parts Manager v6.2 — duplicate parts
+# Parts Manager
 
-## Upgrade
+A small self-hosted web app for managing electronic parts: controlled part numbers with
+revisions, stock by location, suppliers, attachments, nested BOMs and a read-only KiCad
+library API. It is a single Python process using only the standard library and SQLite,
+packaged to run with Docker Compose on a NAS (written for Synology, works on any Docker host).
 
-Stop the project and back up the entire `data` folder while stopped. Replace all application files with this package, keeping your `data` and `.env`. Rebuild the image and recreate the container, then refresh the browser. New module `cad.py` is included in the Dockerfile. No `.env` changes are needed. No manual database edits are needed.
+- [Installation](#installation)
+- [First-time setup](#first-time-setup)
+- [Configuration reference](#configuration-reference)
+- [Using Parts Manager](#using-parts-manager)
+- [Where the data lives](#where-the-data-lives)
+- [Moving the data to another folder](#moving-the-data-to-another-folder)
+- [Backup, restore and upgrades](#backup-restore-and-upgrades)
+- [Development](#development)
 
-The migration adds CAD mappings and API tokens. Upgrades from earlier versions also apply the existing unified-parts migration. All IDs, numbers, BOMs, stock, accounts, branding and attachments remain intact. Existing numbering counters continue forward. Do not run older application code against the upgraded database; restore the stopped backup to roll back.
+## Installation
 
-## Duplicate parts
+You need Docker with the Compose plugin (on Synology DSM 7.2+: **Container Manager**).
 
-Open a part and click **Duplicate part** beside **New revision**. Review the prefilled specification, choose an active prefix, and click **Create duplicate**. Opening or cancelling the form does not reserve a number. Saving creates a new part number at revision 00 in Draft, even if the source is Active or Obsolete. Viewers cannot duplicate parts.
+1. **Copy the project** to a folder on the NAS, for example `/volume1/docker/parts-manager`
+   (clone this repository or copy its files; `data/` and `.env` are not part of the repository).
 
-Manufacturer/MPN, description, category, package, parameters, notes and minimum stock are prefilled for editing. The source BOM and CAD mappings are copied at save time, with independent record IDs; BOM lines still reference the same child part revisions. Review copied schematic values, datasheet URLs and BOM contents on the new part after saving. Stock, movement history, supplier entries, lifecycle history and attachments start empty. The original stays unchanged. This differs from **New revision**, which retains the original part number and increments its revision.
+2. **Find the user that will own the data.** SSH into the NAS and run `id <username>` for the
+   account that should own the files, e.g. `uid=1030(tom) gid=100(users)`.
 
-No new database migration or configuration changes are required for v6.2. Keep `data` and `.env`, replace the application files, rebuild and recreate the container, and refresh the browser.
+3. **Create the data folder** owned by that user. The container does not change ownership
+   itself:
 
-## Changes in v6.1
+   ```bash
+   mkdir data
+   ```
 
-CAD mappings now have an **Exclude from simulation** checkbox. New mappings default to unchecked. Existing mappings retain their previous excluded setting on upgrade, including released mappings. Edit a Draft mapping to change it; released mappings still require a new revision. New revisions copy the setting. For symbols already placed in KiCad, change the symbol property or update from the library with attribute updates enabled; changing the server does not directly edit schematics.
+   (If you created it as another user: `sudo chown 1030:100 data`.)
 
-Token lifetime accepts **0 days for no expiry**. The token list displays **Never** and still allows revocation. Existing token expiry dates are unchanged; create a new token and download its connection file if you want a permanent connection. Disabling the owning user still blocks access.
+4. **Create `.env`** from the example and edit it:
 
-## KiCad integration
+   ```bash
+   cp .env.example .env
+   ```
 
-1. Open a **Draft** part and scroll to **CAD mappings → Add CAD mapping**.
-2. Enter a name, symbol (`Device:R`), optional footprint (`Resistor_SMD:R_0603_1608Metric`), value (`10k`), reference prefix (`R`, without a number), and optional HTTP(S) datasheet URL. These are examples, not automatic library choices.
-3. Add other mappings if needed. Each has a stable, never-reused mapping ID and appears as a separate choice in KiCad. One optional preferred mapping is listed first in Parts Manager; it does not force KiCad's selection. Disabled mappings are excluded from the API.
-4. Release the part when ready. Mappings are locked with the specification and BOM. A new revision copies all mappings with new IDs so existing designs retain references to the old revision. Existing released parts need a new draft revision to add CAD data.
-5. Open **KiCad integration** in the sidebar. Create a named, read-only token with an expiry (default 365 days; 0 means never). Enable draft visibility only if desired. Each user, including viewers, manages their own tokens.
-6. Download the `.kicad_httplib` connection file before closing the token screen. The token is shown only once and stored as a hash in the database. A lost connection file requires a new token. Revoke unwanted tokens from the same screen.
-7. In KiCad, add that connection file under **Preferences → Manage Symbol Libraries**. Its root URL defaults to your current origin plus `/kicad-api`, for example `http://nas.home.arpa:8085/kicad-api`. Use an address reachable from the workstation. The file contains the token; keep it private. Use HTTPS through your reverse proxy on untrusted networks.
+   Set `PUID`/`PGID` to the numbers from step 2, and set `APP_PASSWORD` to the initial
+   administrator password (at least `PASSWORD_MIN_LENGTH` characters, default 12). Keep the
+   single quotes around the password so Compose does not interpret `$` characters.
 
-This implements KiCad's v1 HTTP library protocol, documented at https://dev-docs.kicad.org/en/apis-and-binding/http-libraries/. It supplies catalogue metadata and references existing symbol/footprint libraries; it does not distribute those libraries or edit a KiCad design. Install the referenced libraries under the same nicknames on each workstation. References are syntax-checked by Parts Manager; availability and pin/pad compatibility must be checked in KiCad. Attachments continue to work normally but are not exposed through API tokens; use the mapping's datasheet URL for KiCad.
+5. **Build and start:**
 
-Categories correspond to user-defined part prefixes. Active enabled mappings appear in the chooser; draft mappings require an opted-in token. Obsolete mappings disappear from browsing but remain retrievable by ID for existing designs. All revisions are explicit: the integration never silently substitutes a newer revision. Fields include the exact internal part number, manufacturer, manufacturer part number, lifecycle and mapping name. Multiple supplier entries remain in Parts Manager; no arbitrary supplier is automatically selected for KiCad.
+   ```bash
+   docker compose up -d --build
+   ```
 
-Tokens authorize only GET requests under `/kicad-api/v1/`, using `Authorization: Token <token>`. They cannot access stock, attachments, account settings or app mutation APIs. Revocation, expiry and disabling the owning user block subsequent API requests; re-enabling the user restores otherwise-valid tokens. Browser logout/password changes do not revoke API tokens. KiCad may continue displaying locally cached content until it refreshes; the generated config uses 60-second part and 600-second category cache durations.
+   In Container Manager: **Project → Create**, choose the folder, use the existing
+   `compose.yaml`, and build.
 
-The two new database tables are `cad_mappings` (foreign key to the exact `parts.id`) and `api_tokens` (foreign key to `users.id`). Data remains in the same bind-mounted SQLite database. No CAD mappings or tokens are created automatically during upgrade.
+6. Open `http://<nas-address>:8085` and sign in with `APP_USER` (default `admin`) and
+   `APP_PASSWORD`.
 
-## Everything is a part
+The container listens on 8080 internally; Compose publishes it on port 8085. To use another
+port, change the left-hand side of `"8085:8080"` in `compose.yaml`.
 
-Every part can have an optional BOM. Open any Draft part to create/open a BOM. Parts without BOM lines are terminal items for flattened requirements, even if an empty BOM record exists. There is no Component/Assembly selector or prefix capability flag. The Parts with BOMs list is a convenience view of BOM owners.
+`APP_USER`/`APP_PASSWORD` are only used to create the first administrator when the database
+is new. After that, accounts and passwords are managed in the web interface and changing
+these values has no effect.
 
-New parts start Draft. Release locks their specification and structure, including an empty BOM. Adding/changing a released BOM requires a new revision; new revisions copy the selected source BOM without copying stock. All direct BOM parts must be Active before release. Draft → Active → Obsolete and Draft → Obsolete are allowed. Obsolete parts keep stock/history and existing references; they cannot be newly added to BOMs. Parts and allocated numbers are never deleted/recycled.
+## First-time setup
 
-New prefixes allocate `ABC-000000-00`; existing counters are preserved. Prefixes are user-defined three-letter codes. Each BOM line references an exact part revision. Nested structures are allowed; circular references are rejected. Flattened totals expand all subassemblies and do not net off existing subassembly stock. Empty structures count as terminal parts, so the app cannot distinguish an unfinished empty assembly from a basic purchased part.
+Sign in as the administrator and work through the sidebar:
 
-## New-parts CSV
+1. **Part prefixes** — create at least one prefix before anyone can add parts. A prefix is
+   exactly three capital letters with a description, e.g. `RES` Resistors, `CAP` Capacitors,
+   `PCB` Circuit boards. Part numbers are allocated per prefix as `RES-000000-00`,
+   `RES-000001-00`, … (prefix, six-digit number, two-digit revision). Numbers are never
+   reused. A prefix in use cannot be renamed or deleted, only deactivated.
+2. **Users** — add accounts with one of these roles:
 
-Use **Import parts CSV** in the sidebar, download the example template, edit its sample rows, select a file and preview.
+   | Role          | Can do                                                                  |
+   | ------------- | ----------------------------------------------------------------------- |
+   | Administrator | Everything, including users, prefixes and company settings              |
+   | Editor        | Create and edit parts, stock, suppliers, BOMs, CAD data and CSV imports |
+   | Read only     | View everything; change own password; manage own KiCad tokens           |
 
-Columns:
+   Every role sees all parts, including drafts.
+3. **Company settings** — optional company name and logo (PNG, JPEG, GIF or WebP, max 2 MB)
+   shown in the sidebar.
+4. **My account** — change your own password.
+
+If you access the app only through HTTPS (e.g. via the DSM reverse proxy), set
+`SESSION_COOKIE_SECURE=true` in `.env` and recreate the container. Leave it `false` for plain
+`http://` access on your home network.
+
+## Configuration reference
+
+All settings go in `.env` next to `compose.yaml`. After changing them, run
+`docker compose up -d` to recreate the container.
+
+| Variable                | Default       | Meaning                                                                        |
+| ----------------------- | ------------- | ------------------------------------------------------------------------------ |
+| `DATA_PATH`             | `./data`      | Folder on the NAS holding the database, attachments and logo. Relative paths are relative to `compose.yaml`. |
+| `PUID` / `PGID`         | `1030` / `100`| User and group the container runs as; must be able to write `DATA_PATH`.       |
+| `APP_USER`              | `admin`       | Username of the first administrator (new databases only).                      |
+| `APP_PASSWORD`          | *(empty)*     | Password of the first administrator (new databases only).                      |
+| `PASSWORD_MIN_LENGTH`   | `12`          | Minimum length for new or changed passwords (0–1024).                          |
+| `ALLOW_EMPTY_PASSWORDS` | `false`       | Allow accounts with a blank password. Non-blank passwords still need the minimum length. |
+| `SESSION_COOKIE_SECURE` | `false`       | Set `true` when the app is only reached over HTTPS.                            |
+
+Password policy changes apply only to passwords set afterwards; existing passwords keep
+working.
+
+When running `app.py` directly (without Docker), two more variables apply: `DATA_DIR`
+(data folder, default `./data`) and `PORT` (default `8080`). In the container these are fixed
+to `/data` and `8080`; use `DATA_PATH` and the Compose port mapping instead.
+
+## Using Parts Manager
+
+### Parts and lifecycle
+
+**+ Add part** chooses a prefix and allocates the next number at revision `00`. Parts have
+manufacturer, manufacturer part number (MPN), description, category, package, parameters,
+notes and a minimum stock level. Categories, parameters and locations are free text.
+
+Every part has a lifecycle:
+
+- **Draft** — new parts start here. The specification, BOM and CAD mappings can be edited.
+- **Active** — *Release as Active* locks the specification, BOM and CAD mappings. A part with a
+  BOM can only be released when every part in its BOM is Active.
+- **Obsolete** — kept with its stock and history, but cannot be added to new BOM lines.
+
+Allowed changes are Draft → Active → Obsolete and Draft → Obsolete. Parts and numbers are
+never deleted.
+
+To change a released part, open it and choose **New revision**: this creates the same number
+with the next revision (e.g. `-01`) in Draft, copying the specification, BOM and CAD mappings.
+**Duplicate part** instead creates a *new* part number from the same specification (also
+copying BOM and CAD mappings, but not stock, suppliers, history or attachments).
+
+The catalogue filters by text, category, lifecycle (default: Draft & active) and low stock.
+
+### Stock, suppliers and attachments
+
+In a part's details:
+
+- **Stock** — adjust the quantity at a named location by a positive or negative amount with a
+  reason. Stock cannot go negative. Each adjustment is recorded with the user and time; the
+  latest 100 movements are shown.
+- **Suppliers** — any number of supplier entries with stock code, price, currency and link.
+- **Attachments** — upload files up to 20 MB (datasheets, drawings) and download them again.
+
+**Export catalogue** in the sidebar downloads all parts with total stock as CSV. This is a
+convenience export, not a backup.
+
+### BOMs and structure
+
+Any Draft part can have a BOM: open the part and choose **Create BOM**, then add lines (part
+revision, quantity, reference designators). BOM lines point to an exact part revision.
+Nested BOMs are allowed; circular ones are rejected. **Parts with BOMs** lists all parts
+that have one.
+
+From a part you can see **Where used** (which BOMs include it, optionally through
+higher-level assemblies and across all revisions) and, for a part with a BOM, the expanded
+tree and flattened totals for a build quantity, compared with stock on hand.
+
+### CSV import
+
+**Import parts CSV** (sidebar) creates many Draft parts at once. Download the template from
+the dialog. Columns:
 
 ```csv
 prefix,description,manufacturer,manufacturer_pn,supplier,supplier_stock_code,package,parameters,notes
 RES,10k resistor,Yageo,RC0603FR-0710KL,JLCPCB,C25804,0603,10 kΩ; 1%,Example only
 ```
 
-`prefix` and `description` are required headers and values. Other columns are optional. Prefixes must already exist and be active; importing does not create mappings. All parts start Draft at revision 00 with automatically assigned numbers. Optional supplier and stock code create an initial supplier record. A supplier name is required when a stock code is supplied. Possible matches on manufacturer/MPN or supplier stock code produce warnings, not automatic merges. Duplicate warnings are included in the preview; confirm only if the new records are intended.
+`prefix` and `description` are required; the prefix must exist and be active.
 
-Preview shows provisional part numbers without committing records or consuming numbers. Saving allocates them under a database write transaction. If the result changed since preview (for example, another user allocated a number), saving is rejected and you must preview again.
-
-## BOM CSV
-
-Open a Draft part, create/open its BOM, then choose **Import BOM CSV**. The example template is available in the import dialog.
+**Import BOM CSV** (from a Draft part's BOM) adds lines:
 
 ```csv
 part_number,quantity,references
@@ -71,43 +179,178 @@ RES-000000-00,2,"R1,R2"
 CAP-000000-00,1,C1
 ```
 
-`part_number` and `quantity` are required. Numbers must exactly match existing revisions. Quantity is a positive whole number. References are optional; quote values containing commas. Duplicate rows for one part are rejected: combine their quantities/references first.
+*Merge* updates matching lines and keeps the others; *Replace* replaces the whole BOM.
 
-- **Merge:** imported rows replace quantity/references for matching existing lines; unmentioned lines stay unchanged. Quantities are not added together.
-- **Replace:** the imported rows replace all current lines. Preview shows the complete resulting BOM before confirmation.
+Both imports show a preview first (nothing is saved and no numbers are used), with errors
+per row and warnings about possible duplicates. Confirming saves everything in one
+transaction or nothing. Files must be UTF-8 CSV, at most 1 MB and 500 rows.
 
-Missing/obsolete newly selected parts, invalid quantities, released/obsolete parent parts and cycles block import. The current BOM is rechecked when saving, including changes made after preview. If it changed, preview again.
+### KiCad integration
 
-Both flows use UTF-8 comma-delimited CSV (BOM accepted), up to 1 MB and 500 data rows. Unknown/duplicate headers are rejected. The templates contain example data, not automatically valid records for your database. Row errors refer to CSV record positions starting at 2 after the header. Correct all errors before confirming. The entire import saves in one transaction or nothing; a failed import does not leave partial records or consume numbers. Existing ordinary part/BOM entry remains available.
+Parts Manager can act as a KiCad HTTP symbol library, so you can place parts from your
+catalogue directly in KiCad schematics.
 
-## Inventory, purchasing and structure
+1. Open a **Draft** part and add a **CAD mapping**: a name, KiCad symbol (e.g. `Device:R`),
+   optional footprint (e.g. `Resistor_SMD:R_0603_1608Metric`), value, reference prefix
+   (e.g. `R`) and optional datasheet URL. A part can have several mappings.
+2. Release the part. Mappings are locked with the revision.
+3. Open **KiCad integration** in the sidebar and create a token. Tick *Include draft parts*
+   if you also want drafts in KiCad. Lifetime 0 days means it never expires.
+4. **Download the `.kicad_httplib` file straight away** — the token is shown only once.
+   Keep the file private; it contains the token.
+5. In KiCad: **Preferences → Manage Symbol Libraries**, add the file.
 
-Parts support manufacturer/MPN, multiple supplier stock codes/links/prices, notes, parameters and attachments up to 20 MB. Categories/parameters/manufacturers/locations are free text. Signed stock adjustments require a reason and identify the logged-in user; negative quantities are rejected. History is retained, with the latest 100 movements shown per part.
+The symbol and footprint libraries named in mappings must be installed in KiCad under the
+same nicknames. Tokens are read-only and can only read the catalogue (not stock,
+attachments or accounts). Revoke tokens from the same screen. Obsolete parts disappear from
+KiCad's chooser but existing designs can still resolve them.
 
-Where used shows direct parent parts and optionally higher-level paths or uses of all revisions. Nested BOMs are expandable. Flattened requirements sum repeated terminal parts across paths. Structure traversal is bounded at 100 levels/10000 entries, returning an explicit error if exceeded. Legacy unassigned project BOMs remain available for assignment from a Draft part.
+## Where the data lives
 
-## Login, roles and configuration
+Everything the app stores is in one folder — `./data` next to `compose.yaml` unless you set
+`DATA_PATH`:
 
-The in-app login page uses server-side sessions. Log out and Switch user revoke the current session and return to login. Sessions last 12 hours; password changes invalidate them. Username is always required, even for a blank-password account. Same-origin browser tabs share the login. Roles are Administrator, Editor and Read only; administrators manage users, prefixes and company settings. CSV saves are available only to administrators/editors.
+| Path                  | Contents                                                     |
+| --------------------- | ------------------------------------------------------------ |
+| `parts.sqlite3`       | The database: parts, stock, BOMs, users, settings, tokens    |
+| `parts.sqlite3-wal`, `parts.sqlite3-shm` | SQLite write-ahead log; may hold recent changes not yet written to `parts.sqlite3` |
+| `attachments/`        | Uploaded files (stored under random names; the database maps them to the original filename) |
+| `branding/`           | The company logo                                             |
 
-Keep the following optional settings in `.env`:
+**Treat the folder as one unit.** The database refers to files in `attachments/` and
+`branding/`, and the `-wal` file can contain data that is not in `parts.sqlite3` yet. Copy,
+move and back up the whole folder, with the container stopped.
 
-```dotenv
-PASSWORD_MIN_LENGTH=12
-ALLOW_EMPTY_PASSWORDS=false
-SESSION_COOKIE_SECURE=false
+Keep the folder on a disk inside the NAS that runs the container (for example under
+`/volume1/...`). Do not point it at a network share mounted from another machine: SQLite's
+write-ahead log does not work reliably over SMB or NFS.
+
+## Moving the data to another folder
+
+This moves the database, attachments and logo to another folder on the NAS, e.g.
+`/volume1/data/parts-manager`. It takes a few minutes, and the app is unavailable while the
+container is stopped. Nothing changes inside the database.
+
+Run the commands over SSH on the NAS, from the project folder (the one with `compose.yaml`).
+Replace `/volume1/data/parts-manager` with your folder and `1030:100` with your `PUID:PGID`.
+
+1. **Stop the app** so nothing writes during the copy:
+
+   ```bash
+   docker compose down
+   ```
+
+2. **Copy the whole data folder**, keeping permissions and including the hidden `-wal`/`-shm`
+   files:
+
+   ```bash
+   sudo mkdir -p /volume1/data/parts-manager
+   ```
+
+   ```bash
+   sudo cp -a data/. /volume1/data/parts-manager/
+   ```
+
+   ```bash
+   sudo chown -R 1030:100 /volume1/data/parts-manager
+   ```
+
+3. **Point the app at the new folder.** Add this line to `.env`:
+
+   ```dotenv
+   DATA_PATH=/volume1/data/parts-manager
+   ```
+
+4. **Check Compose picked it up** — the `source` shown should be the new folder:
+
+   ```bash
+   docker compose config | grep -A3 'target: /data'
+   ```
+
+5. **Start the app:**
+
+   ```bash
+   docker compose up -d
+   ```
+
+6. **Check it.** Sign in and confirm the part count, open a part with an attachment and
+   download it, and check the logo shows. `docker compose logs` should show no errors.
+
+7. **Keep the old folder until you are sure**, renamed so it cannot be used by mistake:
+
+   ```bash
+   mv data data.old
+   ```
+
+   Delete `data.old` once you are happy (and have a backup of the new folder).
+
+**To undo** before any new changes were made: `docker compose down`, remove the `DATA_PATH`
+line from `.env`, `mv data.old data`, `docker compose up -d`. Changes made after the move are
+only in the new folder.
+
+If you use Container Manager's UI rather than SSH, stop the project, copy the folder with
+File Station (enable *Show hidden files* so the `-wal`/`-shm` files are included), add
+`DATA_PATH` to `.env`, then build/start the project again.
+
+## Backup, restore and upgrades
+
+**Backup:** stop the container (`docker compose down`), copy the whole data folder (see
+[Where the data lives](#where-the-data-lives)), start it again. Also keep a copy of `.env`.
+Hyper Backup or a snapshot of the stopped folder works too. The CSV export is not a backup.
+
+**Restore:** stop the container, replace the data folder with the backup (keeping the
+`PUID:PGID` owner), start it.
+
+**Upgrade:** back up first, then update the application files (e.g. `git pull`), keeping
+`data` and `.env`, and rebuild:
+
+```bash
+docker compose up -d --build
 ```
 
-Blank passwords are allowed only when explicitly enabled. Nonblank passwords still obey the minimum. Existing credentials are not rewritten by policy changes. Use the explicit empty-password checkbox to clear a saved password; a blank admin edit field otherwise keeps it unchanged. Changing APP_USER/APP_PASSWORD only affects initial account bootstrap, not existing users.
+Database migrations run automatically on startup. After an upgrade, do not run older
+application code against the database; restore the backup to roll back. See
+[CHANGELOG.md](CHANGELOG.md) for what changed.
 
-For direct `http://nas.home.arpa:8085`, leave secure cookies false. Set true for HTTPS-only use behind the NAS reverse proxy; the proxy should preserve the public Host header. Keep direct HTTP within your trusted network. The container runs as the configured NAS UID/GID (1030:100 defaults), with a portable `./data:/data` bind mount. It does not chown the NAS folder at startup.
+## Development
 
-## Branding and backup
+The app needs only Python 3.10+; there are no dependencies to install.
 
-Company settings stores the company name and logo reference in SQLite; logos are under `data/branding/`. PNG/JPEG/GIF/WebP up to 2 MB are supported. Replaced logo files remain on disk; the database reference selects the displayed image. Uploaded attachments live in `data/attachments/` and SQLite in `data/parts.sqlite3`.
+**Run locally** against a data folder (a copy of the NAS data, or an empty folder for a fresh
+database):
 
-Stop the project before backing up the full `data` folder, including any WAL/SHM files. Keep `.env` and source files separately. CSV catalogue export is not a complete backup. Preserve the NAS ownership on restore.
+```bash
+DATA_DIR=data PORT=8090 APP_PASSWORD='choose-a-password' python3 app.py
+```
 
-## Validation
+Then open `http://localhost:8090`. `APP_PASSWORD` is only needed when creating a new database.
 
-Run `python -m unittest discover -q`. All 25 tests passed, covering sessions, roles, policy, inventory, lifecycle, structures, branding, CSV imports, CAD revision locking/copying, duplicate-part independence/permissions/transaction rollback, token isolation/revocation/expiry and KiCad API lifecycle filtering. An actual v5 → v6 upgrade preserved every existing table row and passed foreign-key checks and repeated startup. JavaScript syntax checks passed. The v6 → v6.1 migration also preserved released CAD settings and existing token expiry. Browser interaction, live KiCad integration and Docker/NAS deployment remain unverified in this environment.
+**Run the tests:**
+
+```bash
+python3 -m unittest discover -p 'test_*.py'
+```
+
+**Formatting:** Python is formatted and linted with [Ruff](https://docs.astral.sh/ruff/)
+(`ruff format .` and `ruff check .`, settings in `pyproject.toml`); the frontend with
+[Prettier](https://prettier.io/) (settings in `.prettierrc.json`). Neither is needed to run
+the app.
+
+### Project layout
+
+| File              | Purpose                                                                 |
+| ----------------- | ----------------------------------------------------------------------- |
+| `app.py`          | Entry point: configuration, database setup and migrations, HTTP routes  |
+| `parts.py`        | Part, stock, supplier and BOM-line actions; dispatches all `/api/action` requests |
+| `accounts.py`     | Users, roles, password policy and hashing, prefixes and number allocation |
+| `sessions.py`     | Browser sign-in sessions (cookie tokens, stored hashed)                 |
+| `lifecycle.py`    | Draft/Active/Obsolete transitions and part-owned BOMs                   |
+| `structure.py`    | Where-used and BOM expansion, company settings and logo checks          |
+| `csv_imports.py`  | Parts and BOM CSV import with preview                                   |
+| `cad.py`          | CAD mappings, KiCad API tokens and the KiCad HTTP library API           |
+| `static/`         | Browser UI (`index.html`, `app.js`, `style.css`, login page)            |
+| `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
+
+All browser changes go through `POST /api/action` with an `action` field (see `ACTIONS` in
+`parts.py`). The schema version is stored in SQLite's `PRAGMA user_version`; migrations in
+`init()` in `app.py` bring older databases up to date.

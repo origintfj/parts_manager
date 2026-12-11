@@ -1,5 +1,10 @@
 data
 .env
+.git
+.claude
 __pycache__
+.ruff_cache
 *.zip
-test_app.py
+test_*.py
+pyproject.toml
+.prettierrc.json

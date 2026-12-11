@@ -1,1 +1,93 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Parts Manager</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body><aside><a class="brand" href="/">▦ <span>Parts Manager</span></a><div class="workspace">WORKSPACE</div><button id="nav-parts" class="nav active">Parts catalogue</button><button id="import-parts" class="nav">Import parts CSV</button><button id="nav-boms" class="nav">Parts with BOMs</button><button id="nav-prefixes" class="nav" hidden>Part prefixes</button><button id="nav-users" class="nav" hidden>Users</button><button id="nav-company" class="nav" hidden>Company settings</button><button id="nav-kicad" class="nav">KiCad integration</button><button id="nav-account" class="nav">My account</button><a class="nav" href="/export.csv">Export catalogue ↓</a><div class="session-controls"><span id="signed-in-user"></span><button id="switch-user" class="nav">Switch user</button><button id="logout" class="nav">Log out</button></div><div class="aside-foot">COMPONENT INVENTORY<br><span>Your workbench, organised.</span></div></aside><main><header><div><p class="eyebrow">INVENTORY / <span id="section-label">PARTS</span></p><h1 id="title">Parts catalogue</h1></div><button class="primary" id="create">+ Add part</button></header><div id="stats" class="stats"></div><section class="surface"><div class="toolbar"><label class="search"><span class="sr-only">Search parts</span><input id="search" type="search" placeholder="Search part numbers, descriptions, parameters…"></label><label><span class="sr-only">Category</span><select id="category"><option value="">All categories</option></select></label><label><span class="sr-only">Lifecycle</span><select id="lifecycle-filter"><option value="current">Draft & active</option><option value="all">All lifecycles</option><option value="draft">Draft</option><option value="active">Active</option><option value="obsolete">Obsolete</option></select></label><label class="check"><input id="low" type="checkbox"> Low stock</label></div><div id="content"></div></section><p class="footnote">Stock is tracked by location. Every adjustment keeps a dated history.</p></main><dialog id="dialog"><div class="dialog-head"><h2 id="dialog-title"></h2><button id="close" aria-label="Close dialog">✕</button></div><div id="dialog-body"></div></dialog><div id="toast" role="status" aria-live="polite" hidden></div></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Parts Manager</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <aside>
+      <a class="brand" href="/">
+        ▦
+        <span>Parts Manager</span>
+      </a>
+      <div class="workspace">WORKSPACE</div>
+      <button id="nav-parts" class="nav active">Parts catalogue</button>
+      <button id="import-parts" class="nav">Import parts CSV</button>
+      <button id="nav-boms" class="nav">Parts with BOMs</button>
+      <button id="nav-prefixes" class="nav" hidden>Part prefixes</button>
+      <button id="nav-users" class="nav" hidden>Users</button>
+      <button id="nav-company" class="nav" hidden>Company settings</button>
+      <button id="nav-kicad" class="nav">KiCad integration</button>
+      <button id="nav-account" class="nav">My account</button>
+      <a class="nav" href="/export.csv">Export catalogue ↓</a>
+      <div class="session-controls">
+        <span id="signed-in-user"></span>
+        <button id="switch-user" class="nav">Switch user</button>
+        <button id="logout" class="nav">Log out</button>
+      </div>
+      <div class="aside-foot">
+        COMPONENT INVENTORY
+        <br />
+        <span>Your workbench, organised.</span>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow">
+            INVENTORY /
+            <span id="section-label">PARTS</span>
+          </p>
+          <h1 id="title">Parts catalogue</h1>
+        </div>
+        <button class="primary" id="create">+ Add part</button>
+      </header>
+      <div id="stats" class="stats"></div>
+      <section class="surface">
+        <div class="toolbar">
+          <label class="search">
+            <span class="sr-only">Search parts</span>
+            <input
+              id="search"
+              type="search"
+              placeholder="Search part numbers, descriptions, parameters…"
+            />
+          </label>
+          <label>
+            <span class="sr-only">Category</span>
+            <select id="category">
+              <option value="">All categories</option>
+            </select>
+          </label>
+          <label>
+            <span class="sr-only">Lifecycle</span>
+            <select id="lifecycle-filter">
+              <option value="current">Draft & active</option>
+              <option value="all">All lifecycles</option>
+              <option value="draft">Draft</option>
+              <option value="active">Active</option>
+              <option value="obsolete">Obsolete</option>
+            </select>
+          </label>
+          <label class="check">
+            <input id="low" type="checkbox" />
+            Low stock
+          </label>
+        </div>
+        <div id="content"></div>
+      </section>
+      <p class="footnote">Stock is tracked by location. Every adjustment keeps a dated history.</p>
+    </main>
+    <dialog id="dialog">
+      <div class="dialog-head">
+        <h2 id="dialog-title"></h2>
+        <button id="close" aria-label="Close dialog">✕</button>
+      </div>
+      <div id="dialog-body"></div>
+    </dialog>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

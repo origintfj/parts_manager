@@ -16,8 +16,9 @@ services:
     # Match the owner of the NAS data folder; no root setup is needed.
     user: "${PUID:-1030}:${PGID:-100}"
     volumes:
-      # Create ./data on the NAS before starting the project.
-      - ./data:/data
+      # Database, attachments and logo. Defaults to ./data next to this file;
+      # set DATA_PATH in .env to keep them elsewhere (see README, "Moving the data").
+      - ${DATA_PATH:-./data}:/data
     read_only: true
     tmpfs:
       - /tmp:size=16m

@@ -1,7 +1,8 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data PORT=8080
 WORKDIR /app
-COPY app.py accounts.py lifecycle.py structure.py sessions.py csv_imports.py cad.py ./
+# Application modules only; tests are excluded by .dockerignore.
+COPY *.py ./
 COPY static ./static
 # /data is a NAS bind mount, created by the owner before deployment.
 # Compose selects that owner's UID:GID; image ownership would be hidden.
