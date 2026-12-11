@@ -81,14 +81,31 @@ Sign in as the administrator and work through the sidebar:
    | Role          | Can do                                                                  |
    | ------------- | ----------------------------------------------------------------------- |
    | Administrator | Everything, including users, prefixes and company settings              |
-   | Editor        | Create and edit any part, stock, suppliers, BOMs, CAD data and CSV imports; release and obsolete parts |
-   | Drafter       | Create parts (always Draft) and work only on parts they created: edit, BOM, CAD mappings, stock, suppliers, attachments, new revision, duplicate, CSV import. Cannot release or obsolete anything. |
+   | Editor        | Create and edit any part, stock, suppliers, BOMs, CAD data and CSV imports; release and obsolete parts; delete drafts and files |
+   | Drafter       | Create parts (always Draft), CSV import, and fill in drafts it may work on (see below). New revision and duplicate of any part. Cannot adjust stock, release or obsolete anything. |
    | Read only     | View everything; change own password; manage own KiCad tokens           |
 
+   Only Administrators can restore deleted files.
+
    Every role sees all parts, including drafts. Each part records who created it (shown as
-   *Created by* in the part details). Parts created before the Drafter role existed have no
-   recorded creator, so Drafters cannot change them. An Editor or Administrator releases a
-   Drafter's parts when they are ready.
+   *Created by* in the part details). A Drafter may work on a draft it created, or on a draft
+   an Editor or Administrator has opened to drafters by ticking **Allow drafters to edit this
+   part while it is in Draft** on the part form. That lets a person start a part and have an
+   agent fill it in, while every other draft stays protected. What a Drafter may do:
+
+   | Drafter can…                                   | Its own drafts | Drafts opened to drafters | Other drafts | Released or obsolete parts |
+   | ---------------------------------------------- | -------------- | ------------------------- | ------------ | -------------------------- |
+   | Edit specification, BOM, CAD mappings          | Yes            | Yes                       | No           | No (locked for everyone)   |
+   | Add or remove suppliers                        | Yes            | Yes                       | No           | No                         |
+   | Add files                                      | Yes            | Yes                       | No           | Yes                        |
+   | Delete files                                   | Yes            | Yes                       | No           | No                         |
+   | Delete the part                                | Yes            | No                        | No           | No (never, for anyone)     |
+   | New revision, duplicate                        | Yes            | Yes                       | Yes          | Yes                        |
+   | Adjust stock, release, obsolete, open to drafters | No          | No                        | No           | No                         |
+
+   New revisions and duplicates belong to whoever created them and start closed to other
+   drafters. Parts created before the Drafter role existed have no recorded creator. An
+   Editor or Administrator releases a Drafter's parts when they are ready.
 3. **Company settings** — optional company name and logo (PNG, JPEG, GIF or WebP, max 2 MB)
    shown in the sidebar.
 4. **My account** — change your own password.
@@ -134,8 +151,15 @@ Every part has a lifecycle:
   BOM can only be released when every part in its BOM is Active.
 - **Obsolete** — kept with its stock and history, but cannot be added to new BOM lines.
 
-Allowed changes are Draft → Active → Obsolete and Draft → Obsolete. Parts and numbers are
-never deleted.
+Allowed changes are Draft → Active → Obsolete and Draft → Obsolete. Released and obsolete
+parts are never deleted.
+
+A draft that was never released can be deleted with **Delete draft** (Editors and
+Administrators: any draft; Drafters: their own). Its BOM, CAD mappings, suppliers and files go
+with it. Deletion is refused while the draft is used in any BOM or has any stock or stock
+history. Its part number is never used again: deleting `RES-000012-01` leaves a gap, and the
+next revision is `-02`. This matters because the draft may already have been placed in a
+design (for example through a KiCad token that includes drafts).
 
 To change a released part, open it and choose **New revision**: this creates the same number
 with the next revision (e.g. `-01`) in Draft, copying the specification, BOM and CAD mappings.
@@ -153,6 +177,13 @@ In a part's details:
   latest 100 movements are shown.
 - **Suppliers** — any number of supplier entries with stock code, price, currency and link.
 - **Attachments** — upload files up to 20 MB (datasheets, drawings) and download them again.
+  Files can be added to released parts too, without a new revision. **✕** deletes a file; the
+  file is kept on disk, and an Administrator can restore it from **Deleted files**.
+- **Change history** — every change to the part: who, when, and old → new values. It covers
+  the specification, lifecycle, BOM lines, CAD mappings, suppliers, files and the
+  *open to drafters* setting. The history of a deleted draft is kept (see `GET /api/history` in
+  [API.md](API.md)). Stock adjustments have their own history above it. Changes made before
+  the change log was added (version 10 of the database) are not listed.
 
 **Export catalogue** in the sidebar downloads all parts with total stock as CSV. This is a
 convenience export, not a backup.
@@ -223,9 +254,11 @@ Agents use the same accounts and roles as people, through the HTTP API in [API.m
    2. Enter a username such as `parts-agent` and a password. You need the password once, to
       sign in and create the token.
    3. Choose the **Role**. For an agent that proposes new parts for a person to review,
-      choose **Drafter**: it can create parts and fill them in (suppliers, stock,
-      attachments, BOMs, KiCad mappings), but only parts it created, and it cannot release
-      anything. An Editor or Administrator reviews and releases its parts. Choose **Read
+      choose **Drafter**: it can create parts and fill them in (suppliers, attachments, BOMs,
+      KiCad mappings), on its own drafts and on drafts you open to drafters; it can add
+      datasheets to released parts; it cannot adjust stock or release anything. An Editor or
+      Administrator reviews and releases its parts. Every change it makes appears in the part's
+      change history under its username. Choose **Read
       only** for an agent that only looks things up, or **Editor** to let it change any part
       and release parts.
    4. Leave **Status** as Active and save.
@@ -398,11 +431,14 @@ the app.
 | `csv_imports.py`  | Parts and BOM CSV import with preview                                   |
 | `cad.py`          | CAD mappings, KiCad and personal API tokens, and the KiCad HTTP library API |
 | `catalogue.py`    | Search and full part details for the agent API (`/api/me`, `/api/parts`) |
+| `permissions.py`  | Who may do what to a part; used to enforce the rules and to report them |
+| `history.py`      | Change log (and the schema 10 upgrade that added it)                    |
 | `static/`         | Browser UI (`index.html`, `app.js`, `style.css`, login page)            |
 | `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
 | `API.md`          | HTTP API reference for scripts and AI agents                            |
 
 All browser changes go through `POST /api/action` with an `action` field (see `ACTIONS` in
-`parts.py`). Drafter ownership rules are enforced in `parts.py` (`check_drafter`); the
-browser only hides controls that the server would refuse. The schema version is stored in SQLite's `PRAGMA user_version`; migrations in
+`parts.py`). Permissions are defined once in `permissions.py`, enforced in `parts.py`
+(`check_permission`) and sent with every part as `allowed`; the browser only hides controls that
+the server would refuse. The schema version is stored in SQLite's `PRAGMA user_version`; migrations in
 `init()` in `app.py` bring older databases up to date.

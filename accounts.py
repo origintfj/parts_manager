@@ -29,7 +29,7 @@ def password_hash(password):
             raise ValueError('Empty passwords are disabled by the installation policy.')
     elif len(password) < policy['minimum_length']:
         raise ValueError(
-            f"Nonblank passwords must contain at least {policy['minimum_length']} characters."
+            f'Nonblank passwords must contain at least {policy["minimum_length"]} characters.'
         )
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 600000).hex()
@@ -251,9 +251,12 @@ def allocate(c, d):
     number = prefix['next_number']
     # Skip a legacy IPN collision without altering that existing record.
     while number <= 999999:
-        ipn = f"{prefix['code']}-{number:06d}-00"
+        ipn = f'{prefix["code"]}-{number:06d}-00'
+        pattern = f'{prefix["code"]}-{number:06d}-%'
         if not c.execute(
-            'SELECT 1 FROM parts WHERE ipn LIKE ?', (f"{prefix['code']}-{number:06d}-%",)
+            'SELECT 1 FROM parts WHERE ipn LIKE ?1 UNION SELECT 1 FROM retired_ipns '
+            'WHERE ipn LIKE ?1',
+            (pattern,),
         ).fetchone():
             break
         number += 1

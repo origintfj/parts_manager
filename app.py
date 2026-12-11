@@ -19,10 +19,12 @@ import accounts
 import cad
 import catalogue
 import csv_imports
+import history
 import lifecycle
+import permissions
 import sessions
 import structure
-from parts import affected_part, mutate, require_own_part
+from parts import affected_part, mutate
 
 DATA = Path(os.environ.get('DATA_DIR', './data'))
 STATIC = Path(__file__).parent / 'static'
@@ -112,7 +114,7 @@ def init():
 
     PRAGMA user_version records the schema version: 2 accounts/numbering, 3 lifecycle,
     4 settings, 5 unified parts, 7 CAD mappings and KiCad tokens, 8 drafter role,
-    9 personal API tokens.
+    9 personal API tokens, 10 change log, deleting drafts and files, drafts open to drafters.
     """
     accounts.password_policy()  # Fail clearly on invalid installation policy.
     DATA.mkdir(parents=True, exist_ok=True)
@@ -129,6 +131,7 @@ def init():
         cad.migrate(c)
         accounts.migrate_drafter(c)
         cad.migrate_scopes(c)
+        history.migrate(c)
 
 
 def rows(c, sql, args=()):
@@ -288,6 +291,14 @@ class Handler(BaseHTTPRequestHandler):
     def get_state(self, c, qs, path):
         is_admin = self.user['role'] == 'admin'
         users = 'SELECT id,username,role,active FROM users ORDER BY username'
+        parts = rows(
+            c,
+            'SELECT p.*, u.username AS created_by_name, '
+            'COALESCE((SELECT SUM(quantity) FROM stock WHERE part_id=p.id),0) AS quantity '
+            'FROM parts p LEFT JOIN users u ON u.id=p.created_by ORDER BY p.ipn COLLATE NOCASE',
+        )
+        for p in parts:
+            p['allowed'] = permissions.allowed(self.user, p)
         self.send_json(
             {
                 'password_policy': accounts.password_policy(),
@@ -295,12 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                 'me': {k: self.user[k] for k in ('id', 'username', 'role')},
                 'prefixes': rows(c, 'SELECT * FROM part_prefixes ORDER BY code'),
                 'users': rows(c, users) if is_admin else [],
-                'parts': rows(
-                    c,
-                    'SELECT p.*, u.username AS created_by_name, '
-                    'COALESCE((SELECT SUM(quantity) FROM stock WHERE part_id=p.id),0) AS quantity '
-                    'FROM parts p LEFT JOIN users u ON u.id=p.created_by ORDER BY p.ipn COLLATE NOCASE',
-                ),
+                'parts': parts,
                 'boms': rows(c, 'SELECT * FROM boms ORDER BY name COLLATE NOCASE'),
             }
         )
@@ -309,8 +315,16 @@ class Handler(BaseHTTPRequestHandler):
         part_id = int(qs['id'][0])
         result = {
             table: rows(c, f'SELECT * FROM {table} WHERE part_id=?', (part_id,))
-            for table in ('stock', 'offers', 'attachments')
+            for table in ('stock', 'offers')
         }
+        result['attachments'] = rows(
+            c,
+            'SELECT id,part_id,name FROM attachments WHERE part_id=? AND deleted IS NULL',
+            (part_id,),
+        )
+        if self.user['role'] == 'admin':
+            result['deleted_attachments'] = catalogue.deleted_attachments(c, part_id)
+        result['history'] = history.entries(c, part_id=part_id, limit=100)
         result['movements'] = rows(
             c,
             'SELECT m.*,u.username FROM movements m LEFT JOIN users u ON u.id=m.user_id '
@@ -325,7 +339,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_attachment(self, c, qs, path):
         attachment_id = int(path.split('/')[-1])
         row = c.execute('SELECT * FROM attachments WHERE id=?', (attachment_id,)).fetchone()
-        if not row:
+        # Deleted files stay downloadable for administrators, who can restore them.
+        if not row or (row['deleted'] and self.user['role'] != 'admin'):
             return self.send(404, 'Not found', TEXT)
         disposition = "attachment; filename*=UTF-8''" + quote(row['name'], safe='')
         self.send_file(
@@ -333,6 +348,15 @@ class Handler(BaseHTTPRequestHandler):
             'application/octet-stream',
             {'Content-Disposition': disposition},
         )
+
+    def get_history(self, c, qs, path):
+        """Change log, newest first: all parts, or one part by `ipn` (includes deleted drafts)."""
+        limit = int(qs.get('limit', ['100'])[0])
+        offset = int(qs.get('offset', ['0'])[0])
+        if not 1 <= limit <= catalogue.MAX_LIMIT or offset < 0:
+            raise ValueError(f'limit must be 1–{catalogue.MAX_LIMIT} and offset at least 0.')
+        ipn = qs.get('ipn', [''])[0].strip()
+        self.send_json(history.entries(c, ipn=ipn or None, limit=limit, offset=offset))
 
     def get_export(self, c, qs, path):
         out = io.StringIO(newline='')
@@ -358,6 +382,7 @@ class Handler(BaseHTTPRequestHandler):
         '/api/state': get_state,
         '/api/part': get_part,
         '/api/bom': get_bom,
+        '/api/history': get_history,
         '/export.csv': get_export,
     }
 
@@ -382,6 +407,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin and urlparse(origin).netloc != self.headers.get('Host'):
                 return self.send_error_json(403, 'Cross-origin request rejected.')
         self.stored = None  # File written by this request, removed if it fails.
+        self.unused_files = []  # Attachment files to remove once the change is committed.
         try:
             length = int(self.headers.get('Content-Length', '0'))
             if signing_in and length > MAX_LOGIN_BODY:
@@ -396,6 +422,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error_json(404, 'Not found.')
             with connect() as c:
                 result = route(self, c, body, parse_qs(url.query))
+            for name in self.unused_files:
+                (DATA / 'attachments' / name).unlink(missing_ok=True)
             if result is not None:
                 self.send_json(result)
             if url.path == '/api/logo' or (url.path == '/api/action' and self.action == 'settings'):
@@ -487,13 +515,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('Files must be 20 MB or smaller.')
         if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
             raise ValueError('Part not found.')
-        require_own_part(c, self.user, part)
+        permissions.require(c, self.user, part, 'attach')
         self.stored = DATA / 'attachments' / secrets.token_hex(24)
         self.stored.write_bytes(body)
         attachment_id = c.execute(
             'INSERT INTO attachments(part_id,name,stored) VALUES (?,?,?)',
             (part, name, self.stored.name),
         ).lastrowid
+        history.log(c, part, self.user, 'attachment_added', name=name, size=len(body))
         return {'ok': True, 'id': attachment_id, 'part': catalogue.detail(c, self.user, part)}
 
     def post_action(self, c, body, qs):
@@ -507,6 +536,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         before = affected_part(c, d)
         result = mutate(c, d, self.user)
+        if self.action == 'delete_part':
+            self.unused_files = result.pop('files')
+            return result
         # Return the part as it is now, so callers need not fetch it again.
         part_id = affected_part(c, d, result) or before
         if part_id:

@@ -1,0 +1,126 @@
+"""Who may do what to a part. Used both to enforce the rules and to report them.
+
+Lifecycle locks (released specifications, CAD mappings and BOMs) are separate and
+apply to every role; the action handlers enforce those with their own messages.
+"""
+
+STAFF = ('admin', 'editor')
+
+# What each role may do, for /api/me. Mirrors allowed() below.
+PERMISSIONS = {
+    'admin': {
+        'create_parts': True,
+        'change_parts': 'all',
+        'change_lifecycle': True,
+        'adjust_stock': True,
+        'change_suppliers': 'all',
+        'attach_files': 'all',
+        'delete_attachments': 'all',
+        'restore_attachments': True,
+        'delete_drafts': 'all',
+        'open_drafts_to_drafters': True,
+        'admin': True,
+    },
+    'editor': {
+        'create_parts': True,
+        'change_parts': 'all',
+        'change_lifecycle': True,
+        'adjust_stock': True,
+        'change_suppliers': 'all',
+        'attach_files': 'all',
+        'delete_attachments': 'all',
+        'restore_attachments': False,
+        'delete_drafts': 'all',
+        'open_drafts_to_drafters': True,
+        'admin': False,
+    },
+    'drafter': {
+        'create_parts': True,
+        'change_parts': 'own_or_open_drafts',
+        'change_lifecycle': False,
+        'adjust_stock': False,
+        'change_suppliers': 'own_or_open_drafts',
+        'attach_files': 'released_parts_and_own_or_open_drafts',
+        'delete_attachments': 'own_or_open_drafts',
+        'restore_attachments': False,
+        'delete_drafts': 'own',
+        'open_drafts_to_drafters': False,
+        'admin': False,
+    },
+    'viewer': {
+        'create_parts': False,
+        'change_parts': 'none',
+        'change_lifecycle': False,
+        'adjust_stock': False,
+        'change_suppliers': 'none',
+        'attach_files': 'none',
+        'delete_attachments': 'none',
+        'restore_attachments': False,
+        'delete_drafts': 'none',
+        'open_drafts_to_drafters': False,
+        'admin': False,
+    },
+}
+
+
+def allowed(user, part):
+    """What `user` may do to `part` right now, as {permission: bool}.
+
+    A drafter works on a draft it created, or a draft an editor or administrator
+    has opened to drafters (agent_edit). Everything else it may only read, copy
+    (new revision, duplicate) and, once released, attach files to.
+    """
+    role = user['role']
+    staff = role in STAFF
+    draft = part['lifecycle'] == 'draft'
+    own = part['created_by'] == user['id']
+    workable = staff or (role == 'drafter' and draft and (own or bool(part['agent_edit'])))
+    return {
+        'edit': draft and workable,
+        'suppliers': workable,
+        'stock': staff,
+        'attach': workable or (role == 'drafter' and not draft),
+        'delete_attachments': workable,
+        'restore_attachments': role == 'admin',
+        'lifecycle': staff,
+        'share': staff and draft,
+        'delete': draft and (staff or (role == 'drafter' and own)),
+        'revise': role != 'viewer',
+    }
+
+
+# Permissions whose only lifecycle condition is "draft": when that is what fails,
+# the action handler reports the lock itself (for example "Create a new revision").
+HANDLER_LOCKS = ('edit', 'share', 'delete')
+
+DENIED = {
+    'edit': 'Drafters can only change their own drafts, or drafts opened to drafters.',
+    'suppliers': 'Drafters can only change suppliers on their own drafts, or drafts opened to drafters.',
+    'stock': 'Only editors and administrators can adjust stock.',
+    'attach': 'Drafters cannot attach files to another user’s draft unless it is opened to drafters.',
+    'delete_attachments': 'Drafters can only delete files from their own drafts, or drafts opened to drafters.',
+    'restore_attachments': 'Only administrators can restore deleted files.',
+    'lifecycle': 'Only editors and administrators can release or obsolete parts.',
+    'share': 'Only editors and administrators can open a draft to drafters.',
+    'delete': 'Drafters can only delete drafts they created.',
+    'revise': 'Read-only account.',
+}
+
+
+def require(c, user, part_id, permission):
+    """Raise PermissionError unless `user` has `permission` on the part."""
+    if user is None:
+        return
+    if part_id is None:
+        # Not tied to a part (for example a legacy BOM); the handler decides.
+        if user['role'] == 'drafter':
+            raise PermissionError('Drafters cannot do this. Ask an editor or administrator.')
+        return
+    part = c.execute('SELECT * FROM parts WHERE id=?', (int(part_id),)).fetchone()
+    if not part:
+        return  # The handler reports "Part not found".
+    if allowed(user, part)[permission]:
+        return
+    if permission in HANDLER_LOCKS and part['lifecycle'] != 'draft':
+        return
+    raise PermissionError(DENIED[permission])

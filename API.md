@@ -36,8 +36,8 @@ also need `Content-Type: application/json`. No cookies or other headers are need
 
 - **Part number (IPN)** — allocated by the server as `PRE-NNNNNN-RR`: a three-letter
   prefix, a six-digit number and a two-digit revision, e.g. `RES-000012-00`. You choose the
-  prefix; you cannot choose the number. Numbers are never reused and parts are never
-  deleted.
+  prefix; you cannot choose the number. Numbers are never reused. Only drafts can be
+  deleted (`delete_part`), and a deleted draft's number stays reserved, leaving a gap.
 - **Part id** — the numeric database id. Actions take ids (`id`, `part_id`); look one up from
   a part number with `GET /api/parts/{part number}`.
 - **Revision** — each revision of a part number is a separate part with its own id,
@@ -55,21 +55,32 @@ also need `Content-Type: application/json`. No cookies or other headers are need
 A token acts as its user, with that user's current role. Disabling the user or revoking
 the token stops it immediately.
 
-| Role          | Read | Create parts | Change parts | Release / obsolete | Users, prefixes, settings |
-| ------------- | ---- | ------------ | ------------ | ------------------ | ------------------------- |
-| Administrator | all  | yes          | all          | yes                | yes                       |
-| Editor        | all  | yes          | all          | yes                | no                        |
-| Drafter       | all  | yes (draft)  | only parts this user created | no | no                |
-| Read only     | all  | no           | none         | no                 | no                        |
+| Role          | Read | Create parts | Change drafts | Stock | Release / obsolete | Users, prefixes, settings |
+| ------------- | ---- | ------------ | ------------- | ----- | ------------------ | ------------------------- |
+| Administrator | all  | yes          | all           | yes   | yes                | yes                       |
+| Editor        | all  | yes          | all           | yes   | yes                | no                        |
+| Drafter       | all  | yes (draft)  | own, and drafts opened to drafters | no | no      | no                        |
+| Read only     | all  | no           | none          | no    | no                 | no                        |
 
-"Change parts" covers editing the specification, stock, suppliers, attachments, BOM and CAD
-mappings, and creating a new revision or a duplicate *from* that part. Every user can see
-every part, including drafts. `GET /api/me` returns the permissions, and every part in a
-response has `can_change` telling you whether you may change it.
+Every user can see every part, including drafts. A Drafter **works on** a draft it created,
+or a draft an Editor or Administrator has opened to drafters (`agent_edit: 1`). On those it
+may edit the specification, BOM and CAD mappings, add and remove suppliers, add and delete
+files; it may delete only drafts it created. On any released or obsolete part it may add files
+(e.g. datasheets) but change nothing else. It may create a new revision or a duplicate of any
+part; the new part is its own draft. It never adjusts stock, releases, obsoletes or opens
+drafts to drafters. Only Administrators restore deleted files.
 
-A Drafter's parts stay in Draft until an Editor or Administrator releases them. Parts that
-existed before the Drafter role was added have no recorded creator, so no Drafter can change
-them.
+Every part in a response tells you what *you* may do with it:
+
+- `can_change` — you may edit its design (specification, BOM, CAD mappings) now. False for
+  released parts, for everyone.
+- `allowed` — the full answer: `{"edit", "suppliers", "stock", "attach",
+  "delete_attachments", "restore_attachments", "lifecycle", "share", "delete", "revise"}`,
+  each `true` or `false`. `share` is changing `agent_edit`; `revise` is creating a new
+  revision or duplicate.
+
+Check `allowed` before acting rather than relying on errors. `GET /api/me` describes your
+role's permissions in general.
 
 API tokens cannot change passwords or create or revoke tokens; do that in the web interface.
 
@@ -85,7 +96,7 @@ Errors return JSON `{"error": "message"}` with:
 | ------ | ------------------------------------------------------------------ |
 | 400    | Invalid input, or not allowed in the part's state. Read `error`.   |
 | 401    | Missing, invalid, expired or revoked token, or disabled user.      |
-| 403    | Your role may not do this (e.g. a Drafter changing someone else's part). |
+| 403    | Your role may not do this (e.g. a Drafter changing someone else's draft). |
 | 404    | No such endpoint.                                                   |
 | 500    | Server problem; check the server logs.                              |
 
@@ -129,7 +140,10 @@ curl -s -G -H "Authorization: Bearer $PARTS_TOKEN" "$PARTS_URL/api/parts" \
   {"id": 12, "ipn": "RES-000003-00", "prefix": "RES", "revision": 0, "lifecycle": "active",
    "description": "10k resistor", "manufacturer": "UNI-ROYAL", "mpn": "0603WAF1002T5E",
    "category": "Passives", "package": "0603", "quantity": 400, "minimum": 100,
-   "created_by_name": "tom", "can_change": false}]}
+   "created_by_name": "tom", "agent_edit": 0, "can_change": false,
+   "allowed": {"edit": false, "suppliers": false, "stock": false, "attach": true,
+               "delete_attachments": false, "restore_attachments": false, "lifecycle": false,
+               "share": false, "delete": false, "revise": true}}]}
 ```
 
 Before creating a part, search by MPN to avoid duplicates.
@@ -144,7 +158,8 @@ curl -s -H "Authorization: Bearer $PARTS_TOKEN" "$PARTS_URL/api/parts/RES-000003
 
 Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycle`,
 `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum`,
-`quantity` (total stock), `created_by`, `created_by_name`, `can_change`, and:
+`quantity` (total stock), `created_by`, `created_by_name`, `agent_edit` (1 if the draft is
+open to drafters), `can_change`, `allowed`, and:
 
 - `stock` — `[{"location", "quantity"}]`
 - `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url"}]`
@@ -154,10 +169,22 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 - `used_in` — BOMs that include this part `[{"part_id", "ipn", "lifecycle", "quantity", "refs"}]`
 - `revisions` — all revisions of this part number `[{"id", "ipn", "revision", "lifecycle"}]`
 - `recent_movements` — latest 20 stock adjustments
+- `history` — latest 50 change-log entries, newest first (see `GET /api/history`)
+- `deleted_attachments` — administrators only: deleted files that can be restored
 
 ### Other reads
 
-- `GET /attachment/{id}` — download an attachment (raw bytes).
+- `GET /attachment/{id}` — download an attachment (raw bytes). Deleted files return 404
+  except to administrators.
+- `GET /api/history?ipn={part number}&limit=100&offset=0` — the change log, newest first.
+  Without `ipn` it lists changes to all parts. With `ipn` it includes a deleted draft's history.
+  Each entry: `{"id", "part_id", "ipn", "event", "details", "created", "username"}`. Events:
+  `created` (details may include `revision_of` or `duplicated_from`), `edited`
+  (`details.changes` is `{field: [old, new]}`), `lifecycle`, `deleted`, `supplier_added`,
+  `supplier_removed`, `bom_created`, `bom_assigned`, `bom_cleared`, `bom_line_added`,
+  `bom_line_changed`, `bom_line_removed`, `cad_added`, `cad_changed`, `cad_removed`,
+  `attachment_added`, `attachment_deleted`, `attachment_restored`. Stock adjustments are in
+  `recent_movements`, not here.
 - `GET /api/where-used?id={part id}&all=1` — every assembly that uses the part, through all
   levels (`all=1` includes other revisions of the same number).
 - `GET /api/structure?id={part id}&build={quantity}` — the expanded BOM tree and flattened
@@ -182,9 +209,11 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 | ----------- | --------------------------------------------------------------------- | ----- |
 | `part`      | **Create:** `prefix_id` (required), `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum` (whole number ≥ 0), optional `supplier` + `sku` to add a first supplier entry | Starts in Draft at revision 00. Returns `id` and `part` (with its new `ipn`). |
 | `part`      | **Edit:** `id` plus any of the fields above except `prefix_id`        | Draft only. |
+| `part`      | `agent_edit`: `1` or `0`, on create or edit                           | Opens the draft to drafters (or closes it). Editors and administrators only. |
 | `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM and CAD mappings (not stock, suppliers or files). |
 | `duplicate` | `source_id`, optional `prefix_id` and any specification field to override | New part number at revision 00, copying specification, BOM and CAD mappings. |
 | `lifecycle` | `id`, `lifecycle`: `active` or `obsolete`                             | Editors and administrators only. |
+| `delete_part` | `id` of a draft                                                     | Deletes the draft with its BOM, CAD mappings, suppliers and files. Refused if it is used in any BOM or has stock or stock history. Its part number is never reused. Returns `{"ok": true, "deleted": "RES-000012-01"}` (no `part`). |
 
 ### Stock and suppliers
 
@@ -219,7 +248,13 @@ curl -s -X POST -H "Authorization: Bearer $PARTS_TOKEN" --data-binary @datasheet
 ```
 
 `part_id` may be a part number or id; `name` is the file name shown to users. Returns the
-attachment `id` and the updated `part`.
+attachment `id` and the updated `part`. Files can be added to released parts without a new
+revision.
+
+| Action               | Fields | Notes |
+| -------------------- | ------ | ----- |
+| `delete_attachment`  | `id` of the attachment | Removes it from the part. The file is kept so an administrator can restore it. |
+| `restore_attachment` | `id` of the attachment | Administrators only. |
 
 ## Bulk import: `POST /api/import`
 
@@ -267,7 +302,11 @@ fails and you preview again.
 3. Check it with `GET /api/structure?id=BOARD_ID&build=1`.
 
 **Change a released part**: `{"action": "revision", "id": ID}` creates a draft revision you
-can edit. As a Drafter this only works for parts you created; otherwise ask an Editor.
+can edit; this works for any part. Files are the exception: add a datasheet to a released
+part directly with `POST /api/upload`.
+
+**Clean up a mistake**: delete a wrong file with `delete_attachment`. Delete a draft you
+created by mistake with `delete_part`. Both are recorded in the change history.
 
 **Ready for release**: Drafters cannot release. Tell a person which part numbers are ready;
 an Editor or Administrator releases them (components before the assemblies that use them).

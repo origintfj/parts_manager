@@ -1,5 +1,7 @@
 """Revision lifecycle and assembly-owned BOMs. Numbers are never recycled."""
 
+import history
+
 
 def migrate(c):
     if c.execute('PRAGMA user_version').fetchone()[0] >= 3:
@@ -110,6 +112,7 @@ def action(c, d, user):
             'INSERT INTO lifecycle_events(part_id,old_state,new_state,user_id) VALUES (?,?,?,?)',
             (p['id'], p['lifecycle'], target, user['id'] if user else None),
         )
+        history.log(c, p['id'], user, 'lifecycle', changes={'lifecycle': [p['lifecycle'], target]})
         return {'ok': True}
     if a == 'assembly_bom':
         p = part(c, d['id'])
@@ -128,6 +131,7 @@ def action(c, d, user):
                 if cycle(c, p['id'], line[0]):
                     raise ValueError('Assignment would create a circular BOM.')
             c.execute('UPDATE boms SET assembly_id=? WHERE id=?', (p['id'], b['id']))
+            history.log(c, p['id'], user, 'bom_assigned', bom=b['name'])
             return {'id': b['id']}
         name = 'BOM ' + p['ipn']
         suffix = 0
@@ -135,5 +139,6 @@ def action(c, d, user):
             suffix += 1
             name = 'BOM ' + p['ipn'] + ' ' + str(suffix)
         cur = c.execute('INSERT INTO boms(name,assembly_id) VALUES (?,?)', (name, p['id']))
+        history.log(c, p['id'], user, 'bom_created', bom=name)
         return {'id': cur.lastrowid}
     raise ValueError('Unknown lifecycle action.')

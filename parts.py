@@ -5,7 +5,9 @@ from urllib.parse import urlparse
 
 import accounts
 import cad
+import history
 import lifecycle
+import permissions
 import structure
 
 # Specification fields copied by duplicate and new revision.
@@ -75,38 +77,47 @@ def copy_design(c, source_id, new_id, ipn):
     cad.copy(c, source_id, new_id)
 
 
-def save_part(c, d, user):
+def save_part(c, d, user, origin=None):
+    """Create a part, or edit a draft. `origin` is logged with a new part (e.g. its source)."""
     begin(c)
+    current = None
     if d.get('id'):
-        if lifecycle.part(c, d['id'])['lifecycle'] != 'draft':
+        current = lifecycle.part(c, d['id'])
+        if current['lifecycle'] != 'draft':
             raise ValueError(
                 'Released or obsolete specifications are locked. Create a new revision.'
             )
-        current = c.execute('SELECT * FROM parts WHERE id=?', (d['id'],)).fetchone()
-        if not current:
-            raise ValueError('Part not found.')
         # Fields left out of the request keep their current values.
-        kept = {k: current[k] for k in [*TEXT_FIELDS, 'minimum']}
+        kept = {k: current[k] for k in [*TEXT_FIELDS, 'minimum', 'agent_edit']}
         d = {**kept, **d, 'ipn': current['ipn']}
     else:
         ipn, prefix_id, number, revision = accounts.allocate(c, d)
         d = {**d, 'ipn': ipn}
     values = {k: clean(d, k, k == 'ipn') for k in TEXT_FIELDS}
     values['minimum'] = integer(d.get('minimum', 0))
-    if d.get('id'):
-        if not c.execute('SELECT 1 FROM parts WHERE id=?', (d['id'],)).fetchone():
-            raise ValueError('Part not found.')
+    values['agent_edit'] = cad.flag(d, 'agent_edit')
+    if values['agent_edit'] != (current['agent_edit'] if current else 0) and (
+        user and user['role'] not in permissions.STAFF
+    ):
+        raise PermissionError(permissions.DENIED['share'])
+    if current:
         assignments = ','.join(k + '=?' for k in values)
-        c.execute(f'UPDATE parts SET {assignments} WHERE id=?', [*values.values(), d['id']])
-        return {'id': d['id']}
+        c.execute(f'UPDATE parts SET {assignments} WHERE id=?', [*values.values(), current['id']])
+        changed = history.changes(current, values, [*values])
+        if changed:
+            history.log(c, current['id'], user, 'edited', changes=changed)
+        return {'id': current['id']}
     values.update(prefix_id=prefix_id, part_number=number, revision=revision)
     values['created_by'] = user['id'] if user else None
     part_id = insert(c, 'parts', values)
+    fields = {k: values[k] for k in [*TEXT_FIELDS[1:], 'minimum'] if values[k]}
+    history.log(c, part_id, user, 'created', **(origin or {}), fields=fields)
     supplier, sku = clean(d, 'supplier'), clean(d, 'sku')
     if supplier or sku:
         if not supplier:
             raise ValueError('Enter a supplier name for the stock code.')
         insert(c, 'offers', {'part_id': part_id, 'supplier': supplier, 'sku': sku})
+        history.log(c, part_id, user, 'supplier_added', supplier=supplier, sku=sku)
     return {'id': part_id}
 
 
@@ -118,7 +129,12 @@ def duplicate(c, d, user):
     # Only specification fields are inherited; operational records start empty.
     values = {key: d.get(key, source[key]) for key in SPEC_FIELDS}
     prefix_id = d.get('prefix_id', source['prefix_id'])
-    result = save_part(c, dict(values, action='part', prefix_id=prefix_id), user)
+    result = save_part(
+        c,
+        dict(values, action='part', prefix_id=prefix_id),
+        user,
+        {'duplicated_from': source['ipn']},
+    )
     ipn = c.execute('SELECT ipn FROM parts WHERE id=?', (result['id'],)).fetchone()[0]
     copy_design(c, source['id'], result['id'], ipn)
     return result
@@ -134,8 +150,11 @@ def revision(c, d, user):
     ).fetchone()
     if not prefix:
         raise ValueError('The prefix is inactive.')
+    # Revisions of deleted drafts stay reserved, so a number never means two parts.
     rev = c.execute(
-        'SELECT MAX(revision)+1 FROM parts WHERE prefix_id=? AND part_number=?',
+        'SELECT MAX(revision)+1 FROM (SELECT revision FROM parts WHERE prefix_id=?1 '
+        'AND part_number=?2 UNION ALL SELECT revision FROM retired_ipns '
+        'WHERE prefix_id=?1 AND part_number=?2)',
         (old['prefix_id'], old['part_number']),
     ).fetchone()[0]
     if rev > 99:
@@ -145,6 +164,7 @@ def revision(c, d, user):
     values.update(ipn=ipn, prefix_id=old['prefix_id'], part_number=old['part_number'], revision=rev)
     values['created_by'] = user['id'] if user else None
     new_id = insert(c, 'parts', values)
+    history.log(c, new_id, user, 'created', revision_of=old['ipn'])
     copy_design(c, old['id'], new_id, ipn)
     return {'id': new_id}
 
@@ -194,23 +214,30 @@ def add_offer(c, d, user):
             raise ValueError('Enter a valid price.') from None
         if not value.is_finite() or value < 0:
             raise ValueError('Price must be nonnegative.')
-    insert(
-        c,
-        'offers',
-        {
-            'part_id': integer(d['part_id'], 1),
-            'supplier': clean(d, 'supplier', True),
-            'sku': clean(d, 'sku'),
-            'price': price,
-            'currency': clean(d, 'currency', True),
-            'url': url,
-        },
-    )
+    offer = {
+        'part_id': integer(d['part_id'], 1),
+        'supplier': clean(d, 'supplier', True),
+        'sku': clean(d, 'sku'),
+        'price': price,
+        'currency': clean(d, 'currency', True),
+        'url': url,
+    }
+    begin(c)
+    lifecycle.part(c, offer['part_id'])
+    insert(c, 'offers', offer)
+    history.log(c, offer.pop('part_id'), user, 'supplier_added', **offer)
     return {'ok': True}
 
 
 def remove_offer(c, d, user):
-    c.execute('DELETE FROM offers WHERE id=?', (integer(d['id'], 1),))
+    begin(c)
+    offer = c.execute('SELECT * FROM offers WHERE id=?', (integer(d['id'], 1),)).fetchone()
+    if not offer:
+        raise ValueError('Supplier entry not found.')
+    c.execute('DELETE FROM offers WHERE id=?', (offer['id'],))
+    history.log(
+        c, offer['part_id'], user, 'supplier_removed', supplier=offer['supplier'], sku=offer['sku']
+    )
     return {'ok': True}
 
 
@@ -229,27 +256,119 @@ def save_line(c, d, user):
         raise ValueError('Obsolete parts cannot be added to new BOM lines.')
     if lifecycle.cycle(c, parent['id'], child['id']):
         raise ValueError('Circular assembly BOMs are not allowed.')
+    line = {'quantity': integer(d['quantity'], 1), 'refs': clean(d, 'refs')}
+    old = c.execute(
+        'SELECT quantity,refs FROM lines WHERE bom_id=? AND part_id=?',
+        (integer(d['bom_id'], 1), child['id']),
+    ).fetchone()
     c.execute(
         'INSERT INTO lines(bom_id,part_id,quantity,refs) VALUES (?,?,?,?) '
         'ON CONFLICT(bom_id,part_id) DO UPDATE SET quantity=excluded.quantity,refs=excluded.refs',
-        (
-            integer(d['bom_id'], 1),
-            integer(d['part_id'], 1),
-            integer(d['quantity'], 1),
-            clean(d, 'refs'),
-        ),
+        (integer(d['bom_id'], 1), child['id'], line['quantity'], line['refs']),
     )
+    if not old:
+        history.log(c, parent['id'], user, 'bom_line_added', part=child['ipn'], **line)
+    elif history.changes(old, line, line):
+        changed = history.changes(old, line, line)
+        history.log(c, parent['id'], user, 'bom_line_changed', part=child['ipn'], changes=changed)
     return {'ok': True}
 
 
 def remove_line(c, d, user):
     begin(c)
     line_id = integer(d['id'], 1)
-    line = c.execute('SELECT bom_id FROM lines WHERE id=?', (line_id,)).fetchone()
+    line = c.execute(
+        'SELECT l.bom_id,l.quantity,l.refs,p.ipn FROM lines l JOIN parts p ON p.id=l.part_id '
+        'WHERE l.id=?',
+        (line_id,),
+    ).fetchone()
     if not line:
         raise ValueError('BOM line not found.')
-    lifecycle.owner(c, line[0])
+    parent = lifecycle.owner(c, line['bom_id'])
     c.execute('DELETE FROM lines WHERE id=?', (line_id,))
+    history.log(
+        c,
+        parent['id'],
+        user,
+        'bom_line_removed',
+        part=line['ipn'],
+        quantity=line['quantity'],
+        refs=line['refs'],
+    )
+    return {'ok': True}
+
+
+def delete_part(c, d, user):
+    """Delete a draft that was never released. Its part number is never reused."""
+    begin(c)
+    part = lifecycle.part(c, integer(d['id'], 1))
+    if part['lifecycle'] != 'draft':
+        raise ValueError('Only drafts can be deleted. Mark released parts obsolete instead.')
+    used = [
+        r[0]
+        for r in c.execute(
+            'SELECT DISTINCT COALESCE(p.ipn,b.name) FROM lines l JOIN boms b ON b.id=l.bom_id '
+            'LEFT JOIN parts p ON p.id=b.assembly_id WHERE l.part_id=?',
+            (part['id'],),
+        )
+    ]
+    if used:
+        raise ValueError(
+            'This draft is used in: ' + ', '.join(used) + '. Remove it from those BOMs first.'
+        )
+    if c.execute(
+        'SELECT 1 FROM stock WHERE part_id=?1 UNION SELECT 1 FROM movements WHERE part_id=?1',
+        (part['id'],),
+    ).fetchone():
+        raise ValueError('This draft has stock records, so it cannot be deleted.')
+    files = c.execute(
+        'SELECT name,stored FROM attachments WHERE part_id=?', (part['id'],)
+    ).fetchall()
+    fields = {k: part[k] for k in [*TEXT_FIELDS[1:], 'minimum'] if part[k]}
+    history.log(
+        c, part['id'], user, 'deleted', fields=fields, attachments=[f['name'] for f in files]
+    )
+    c.execute(
+        'INSERT INTO retired_ipns(ipn,prefix_id,part_number,revision) VALUES (?,?,?,?)',
+        (part['ipn'], part['prefix_id'], part['part_number'], part['revision']),
+    )
+    c.execute('DELETE FROM boms WHERE assembly_id=?', (part['id'],))  # Lines cascade.
+    for table in ('cad_mappings', 'offers', 'attachments', 'lifecycle_events'):
+        c.execute(f'DELETE FROM {table} WHERE part_id=?', (part['id'],))
+    c.execute('DELETE FROM parts WHERE id=?', (part['id'],))
+    # app.py removes these files once the deletion is committed.
+    return {'ok': True, 'deleted': part['ipn'], 'files': [f['stored'] for f in files]}
+
+
+def attachment(c, d):
+    row = c.execute('SELECT * FROM attachments WHERE id=?', (integer(d['id'], 1),)).fetchone()
+    if not row:
+        raise ValueError('File not found.')
+    return row
+
+
+def delete_attachment(c, d, user):
+    """Hide a file from its part. The file stays on disk so an administrator can restore it."""
+    begin(c)
+    row = attachment(c, d)
+    if row['deleted']:
+        raise ValueError('This file is already deleted.')
+    c.execute(
+        "UPDATE attachments SET deleted=strftime('%Y-%m-%dT%H:%M:%SZ','now'),deleted_by=? "
+        'WHERE id=?',
+        (user['id'] if user else None, row['id']),
+    )
+    history.log(c, row['part_id'], user, 'attachment_deleted', name=row['name'])
+    return {'ok': True}
+
+
+def restore_attachment(c, d, user):
+    begin(c)
+    row = attachment(c, d)
+    if not row['deleted']:
+        raise ValueError('This file is not deleted.')
+    c.execute('UPDATE attachments SET deleted=NULL,deleted_by=NULL WHERE id=?', (row['id'],))
+    history.log(c, row['part_id'], user, 'attachment_restored', name=row['name'])
     return {'ok': True}
 
 
@@ -263,6 +382,9 @@ ACTIONS = {
     'bom': legacy_bom,
     'line': save_line,
     'remove_line': remove_line,
+    'delete_part': delete_part,
+    'delete_attachment': delete_attachment,
+    'restore_attachment': restore_attachment,
     'lifecycle': lifecycle.action,
     'assembly_bom': lifecycle.action,
     'settings': structure.configure,
@@ -298,6 +420,31 @@ PART_TARGETS = {
     'cad_save': lambda c, d: d['part_id'],
     'cad_remove': lambda c, d: d['part_id'],
     'lifecycle': lambda c, d: d['id'],
+    'delete_part': lambda c, d: d['id'],
+    'delete_attachment': lambda c, d: scalar(
+        c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
+    ),
+    'restore_attachment': lambda c, d: scalar(
+        c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
+    ),
+}
+# The permission (see permissions.allowed) each action needs on the part it targets.
+ACTION_PERMISSIONS = {
+    'part': 'edit',
+    'duplicate': 'revise',
+    'revision': 'revise',
+    'stock': 'stock',
+    'offer': 'suppliers',
+    'remove_offer': 'suppliers',
+    'assembly_bom': 'edit',
+    'line': 'edit',
+    'remove_line': 'edit',
+    'cad_save': 'edit',
+    'cad_remove': 'edit',
+    'lifecycle': 'lifecycle',
+    'delete_part': 'delete',
+    'delete_attachment': 'delete_attachments',
+    'restore_attachment': 'restore_attachments',
 }
 # Actions about the drafter's own account, allowed as for every role.
 DRAFTER_SELF_SERVICE = ('password', 'token_create', 'token_revoke')
@@ -322,25 +469,15 @@ def affected_part(c, d, result=None):
         return None
 
 
-def require_own_part(c, user, part_id):
-    """Drafters may only change parts they created. Other roles are not restricted here."""
-    if not user or user['role'] != 'drafter':
-        return
-    creator = part_id is not None and scalar(c, 'SELECT created_by FROM parts WHERE id=?', part_id)
-    if creator != user['id']:
-        raise PermissionError('Drafters can only change parts they created.')
-
-
-def check_drafter(c, d, user):
+def check_permission(c, d, user):
     action = d['action']
-    if action in DRAFTER_SELF_SERVICE or (action == 'part' and not d.get('id')):
-        return
-    if action == 'lifecycle':
-        raise PermissionError('Only editors and administrators can release or obsolete parts.')
-    target = PART_TARGETS.get(action)
-    if not target:
+    if action == 'part' and not d.get('id'):
+        return  # Creating a part; viewers are refused before this.
+    permission = ACTION_PERMISSIONS.get(action)
+    if permission:
+        permissions.require(c, user, PART_TARGETS[action](c, d), permission)
+    elif user['role'] == 'drafter' and action not in DRAFTER_SELF_SERVICE:
         raise PermissionError('Drafters cannot do this. Ask an editor or administrator.')
-    require_own_part(c, user, target(c, d))
 
 
 def mutate(c, d, user=None):
@@ -348,6 +485,6 @@ def mutate(c, d, user=None):
     handler = ACTIONS.get(d.get('action'))
     if not handler:
         raise ValueError('Unknown action.')
-    if user and user['role'] == 'drafter':
-        check_drafter(c, d, user)
+    if user:
+        check_permission(c, d, user)
     return handler(c, d, user)

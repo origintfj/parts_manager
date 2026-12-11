@@ -52,7 +52,6 @@ class DrafterTests(unittest.TestCase):
     def test_drafter_can_work_on_own_part(self):
         d1 = self.d1
         self.act(d1, action='part', id=self.own, description='Mine, edited')
-        self.act(d1, action='stock', part_id=self.own, location='Bin', delta=5, reason='Count')
         self.act(d1, action='offer', part_id=self.own, supplier='JLC', currency='GBP')
         with app.connect() as c:
             offer = c.execute('SELECT id FROM offers WHERE part_id=?', (self.own,)).fetchone()[0]
@@ -84,8 +83,7 @@ class DrafterTests(unittest.TestCase):
             dict(action='assembly_bom', id=self.other),
             dict(action='line', bom_id=bom, part_id=self.own, quantity=3),
             dict(action='remove_line', id=line),
-            dict(action='duplicate', source_id=self.other, prefix_id=1),
-            dict(action='revision', id=self.other),
+            dict(action='delete_part', id=self.other),
         ]
         for d in attempts:
             with self.subTest(action=d['action']), self.assertRaises(PermissionError):
@@ -93,6 +91,56 @@ class DrafterTests(unittest.TestCase):
         # Another drafter's part is off limits too.
         with self.assertRaises(PermissionError):
             self.act(self.d2, action='part', id=self.own, description='x')
+
+    def test_drafter_never_adjusts_stock(self):
+        for part in (self.own, self.other):
+            with self.subTest(part=part), self.assertRaises(PermissionError):
+                self.act(self.d1, action='stock', part_id=part, location='B', delta=1, reason='x')
+
+    def test_drafter_copies_any_part(self):
+        self.act(self.admin, action='lifecycle', id=self.other, lifecycle='active')
+        for d in (
+            dict(action='duplicate', source_id=self.other, prefix_id=1),
+            dict(action='revision', id=self.other),
+        ):
+            with self.subTest(action=d['action']):
+                new = self.act(self.d1, **d)['id']
+                self.assertEqual(self.part(new)['created_by'], self.d1['id'])
+                self.assertEqual(self.part(new)['agent_edit'], 0)
+                self.act(self.d1, action='part', id=new, description='Improved')
+
+    def test_suppliers_only_on_workable_drafts(self):
+        self.act(self.admin, action='lifecycle', id=self.own, lifecycle='active')
+        with self.assertRaises(PermissionError):
+            self.act(self.d1, action='offer', part_id=self.own, supplier='JLC', currency='GBP')
+        self.act(self.admin, action='offer', part_id=self.own, supplier='JLC', currency='GBP')
+
+    def test_draft_opened_to_drafters(self):
+        with self.assertRaises(PermissionError):
+            self.act(self.d1, action='part', id=self.own, agent_edit=True)
+        self.act(self.admin, action='part', id=self.other, agent_edit=True)
+        self.assertEqual(self.part(self.other)['agent_edit'], 1)
+        for user in (self.d1, self.d2):
+            self.act(user, action='part', id=self.other, description='Agent edit')
+            self.act(user, action='offer', part_id=self.other, supplier='JLC', currency='GBP')
+            self.act(
+                user,
+                action='cad_save',
+                part_id=self.other,
+                label=user['username'],
+                symbol='Device:R',
+                reference='R',
+            )
+        # Opened drafts can be worked on, but not deleted or closed again by drafters.
+        with self.assertRaises(PermissionError):
+            self.act(self.d1, action='delete_part', id=self.other)
+        with self.assertRaises(PermissionError):
+            self.act(self.d1, action='part', id=self.other, agent_edit=False)
+        # Leaving agent_edit out keeps it as it is.
+        self.act(self.d1, action='part', id=self.other, notes='n')
+        self.act(self.admin, action='part', id=self.other, agent_edit='0')
+        with self.assertRaises(PermissionError):
+            self.act(self.d1, action='part', id=self.other, description='Closed')
 
     def test_drafter_cannot_change_lifecycle_or_admin_settings(self):
         for target in ('active', 'obsolete'):
@@ -147,6 +195,9 @@ class DrafterTests(unittest.TestCase):
 
         self.assertEqual(post(f'/api/upload?part_id={self.own}&name=a.pdf', b'x', 'x/y')[0], 200)
         self.assertEqual(post(f'/api/upload?part_id={self.other}&name=a.pdf', b'x', 'x/y')[0], 403)
+        # Released parts accept datasheets from any drafter.
+        self.act(self.admin, action='lifecycle', id=self.other, lifecycle='active')
+        self.assertEqual(post(f'/api/upload?part_id={self.other}&name=b.pdf', b'x', 'x/y')[0], 200)
         status, body = post(
             '/api/action',
             json.dumps({'action': 'lifecycle', 'id': self.own, 'lifecycle': 'active'}),

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Drafter rules revised.** A Drafter works on its own drafts and on drafts an Editor or
+  Administrator opens to drafters (new *Allow drafters to edit this part while it is in Draft*
+  checkbox, `agent_edit`). It can add files to released and obsolete parts, and create new
+  revisions and duplicates of any part. It can no longer adjust stock, and changes suppliers
+  only on drafts it works on.
+- **Change history** for every part: who changed what and when, with old → new values, for the
+  specification, lifecycle, BOM lines, CAD mappings, suppliers and files. Shown in the part
+  details and available from `GET /api/history`; a deleted draft's history is kept.
+- **Delete files** from a part (Editors, Administrators, and Drafters on drafts they work on).
+  Deleted files stay on disk; Administrators can restore them.
+- **Delete drafts** that were never released (Editors and Administrators: any; Drafters: their
+  own), unless used in a BOM or with stock history. The part number is never reused: the next
+  revision skips it.
+- Every part returned by the API, and in the web app's state, includes `allowed`: what the
+  current user may do with it. `can_change` now means "may edit the design now", so it is false
+  for released parts for every role (it used to be true for Editors and Administrators).
+- Schema version 10 (automatic on startup; adds columns and tables, changes no existing data).
+
 - **API for scripts and AI agents** (see API.md): personal API tokens under My account
   (`Authorization: Bearer`), acting with the user's role; `GET /api/me`, `GET /api/prefixes`,
   `GET /api/parts` (search and filters) and `GET /api/parts/{part number or id}` (full details

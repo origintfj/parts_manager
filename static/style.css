@@ -341,6 +341,17 @@ h3 {
   gap: 12px;
   flex-wrap: wrap;
 }
+.file {
+  display: inline-flex;
+  gap: 4px;
+}
+.danger {
+  color: #a02424;
+  border-color: #e7b9b9;
+}
+.danger:hover {
+  background: #fff0f0;
+}
 .error {
   color: #a02424;
   background: #fff0f0;

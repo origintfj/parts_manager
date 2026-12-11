@@ -67,7 +67,8 @@ class ApiTokenTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(me['username'], 'agent')
         self.assertEqual(me['role'], 'drafter')
-        self.assertEqual(me['permissions']['change_parts'], 'own')
+        self.assertEqual(me['permissions']['change_parts'], 'own_or_open_drafts')
+        self.assertFalse(me['permissions']['adjust_stock'])
         self.assertFalse(me['permissions']['change_lifecycle'])
         self.assertEqual(me['authenticated_with'], 'api_token')
         self.assertEqual(self.call('GET', '/api/prefixes')[1][0]['code'], 'RES')
@@ -164,7 +165,7 @@ class ApiTokenTests(unittest.TestCase):
             'POST', '/api/action', {'action': 'part', 'id': self.admin_part, 'description': 'x'}
         )
         self.assertEqual(status, 403)
-        self.assertIn('only change parts they created', r['error'])
+        self.assertIn('only change their own drafts', r['error'])
         mine = self.call(
             'POST', '/api/action', {'action': 'part', 'prefix_id': 1, 'description': 'Mine'}
         )[1]

@@ -11,6 +11,7 @@ import secrets
 import time
 from urllib.parse import urlparse
 
+import history
 import lifecycle
 
 COLUMNS = (
@@ -156,8 +157,11 @@ def action(c, d, user):
     if action == 'cad_remove':
         if not mapping_id:
             raise ValueError('Select a CAD mapping.')
+        label = c.execute('SELECT label FROM cad_mappings WHERE id=?', (mapping_id,)).fetchone()[0]
         c.execute('DELETE FROM cad_mappings WHERE id=?', (mapping_id,))
+        history.log(c, part['id'], user, 'cad_removed', label=label)
         return {'ok': True}
+    current = None
     if mapping_id:
         # Fields left out of the request keep their current values.
         current = c.execute('SELECT * FROM cad_mappings WHERE id=?', (mapping_id,)).fetchone()
@@ -182,6 +186,9 @@ def action(c, d, user):
             'UPDATE cad_mappings SET ' + ','.join(key + '=?' for key in COLUMNS) + ' WHERE id=?',
             args + [mapping_id],
         )
+        changed = history.changes(current, values, COLUMNS)
+        if changed:
+            history.log(c, part['id'], user, 'cad_changed', label=current['label'], changes=changed)
     else:
         mapping_id = c.execute(
             'INSERT INTO cad_mappings(part_id,'
@@ -191,6 +198,7 @@ def action(c, d, user):
             + ')',
             [part['id']] + args,
         ).lastrowid
+        history.log(c, part['id'], user, 'cad_added', **values)
     return {'id': mapping_id}
 
 

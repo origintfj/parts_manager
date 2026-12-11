@@ -1,29 +1,8 @@
 """Read queries behind the agent-friendly endpoints: /api/me, /api/prefixes, /api/parts."""
 
 import cad
-
-# What each role may do; mirrors the checks in parts.py, accounts.py and app.py.
-PERMISSIONS = {
-    'admin': {'create_parts': True, 'change_parts': 'all', 'change_lifecycle': True, 'admin': True},
-    'editor': {
-        'create_parts': True,
-        'change_parts': 'all',
-        'change_lifecycle': True,
-        'admin': False,
-    },
-    'drafter': {
-        'create_parts': True,
-        'change_parts': 'own',
-        'change_lifecycle': False,
-        'admin': False,
-    },
-    'viewer': {
-        'create_parts': False,
-        'change_parts': 'none',
-        'change_lifecycle': False,
-        'admin': False,
-    },
-}
+import history
+import permissions
 
 PART_SELECT = """
 SELECT p.*, f.code AS prefix, u.username AS created_by_name,
@@ -46,6 +25,7 @@ SUMMARY_FIELDS = (
     'quantity',
     'minimum',
     'created_by_name',
+    'agent_edit',
 )
 SEARCH_FIELDS = (
     'p.ipn',
@@ -67,11 +47,11 @@ LIFECYCLE_FILTERS = {
 MAX_LIMIT = 500
 
 
-def can_change(user, part):
-    role = user['role']
-    if role in ('admin', 'editor'):
-        return True
-    return role == 'drafter' and part['created_by'] == user['id']
+def can_do(user, part):
+    """Fields describing what `user` may do to `part`, added to every part returned."""
+    allowed = permissions.allowed(user, part)
+    # can_change: the design (specification, CAD mappings, BOM) may be edited now.
+    return {'can_change': allowed['edit'], 'allowed': allowed}
 
 
 def me(user):
@@ -79,7 +59,7 @@ def me(user):
         'id': user['id'],
         'username': user['username'],
         'role': user['role'],
-        'permissions': PERMISSIONS[user['role']],
+        'permissions': permissions.PERMISSIONS[user['role']],
         'authenticated_with': 'api_token' if user.get('token_id') else 'session',
     }
 
@@ -127,7 +107,7 @@ def search(c, user, qs):
     parts = []
     for r in rows:
         summary = {k: r[k] for k in SUMMARY_FIELDS}
-        summary['can_change'] = can_change(user, r)
+        summary.update(can_do(user, r))
         parts.append(summary)
     return {'total': total, 'limit': limit, 'offset': offset, 'parts': parts}
 
@@ -147,8 +127,7 @@ def detail(c, user, part_id):
     r = c.execute(PART_SELECT + ' WHERE p.id=?', (part_id,)).fetchone()
     if not r:
         raise ValueError('Part not found.')
-    part = dict(r)
-    part['can_change'] = can_change(user, r)
+    part = {**dict(r), **can_do(user, r)}
 
     def rows(sql, *args):
         return [dict(x) for x in c.execute(sql, args)]
@@ -161,8 +140,13 @@ def detail(c, user, part_id):
     )
     part['attachments'] = [
         {**a, 'download_url': f'/attachment/{a["id"]}'}
-        for a in rows('SELECT id,name FROM attachments WHERE part_id=? ORDER BY id', part_id)
+        for a in rows(
+            'SELECT id,name FROM attachments WHERE part_id=? AND deleted IS NULL ORDER BY id',
+            part_id,
+        )
     ]
+    if user['role'] == 'admin':
+        part['deleted_attachments'] = deleted_attachments(c, part_id)
     bom = c.execute('SELECT id FROM boms WHERE assembly_id=?', (part_id,)).fetchone()
     part['bom'] = (
         {
@@ -199,4 +183,18 @@ def detail(c, user, part_id):
         'LEFT JOIN users u ON u.id=m.user_id WHERE m.part_id=? ORDER BY m.id DESC LIMIT 20',
         part_id,
     )
+    part['history'] = history.entries(c, part_id=part_id, limit=50)
     return part
+
+
+def deleted_attachments(c, part_id):
+    """Soft-deleted files of a part, for administrators to restore."""
+    return [
+        dict(r)
+        for r in c.execute(
+            'SELECT a.id,a.name,a.deleted,u.username AS deleted_by_name FROM attachments a '
+            'LEFT JOIN users u ON u.id=a.deleted_by WHERE a.part_id=? AND a.deleted IS NOT NULL '
+            'ORDER BY a.deleted DESC',
+            (part_id,),
+        )
+    ]

@@ -5,6 +5,8 @@ import hashlib
 import io
 import json
 
+import history
+
 PART_FIELDS = [
     'prefix',
     'description',
@@ -105,6 +107,7 @@ def run(c, d, user, mutate):
             ]
             if d['mode'] == 'replace':
                 c.execute('DELETE FROM lines WHERE bom_id=?', (bom,))
+                history.log(c, owner['id'], user, 'bom_cleared', reason='CSV import (replace)')
         for number, row in records:
             c.execute('SAVEPOINT csv_row')
             try:
