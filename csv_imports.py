@@ -167,26 +167,32 @@ def run(c, d, user, mutate):
                     preview.append({'row': number, **dict(p)})
                 else:
                     p = c.execute(
-                        'SELECT id FROM parts WHERE ipn=?', (row['part_number'],)
+                        'SELECT id,exclude_from_bom FROM parts WHERE ipn=?', (row['part_number'],)
                     ).fetchone()
                     if not p:
                         raise ValueError('Part revision not found: ' + row['part_number'])
-                    if p[0] in seen:
+                    if p['exclude_from_bom']:
+                        warnings.append(
+                            f'Row {number}: {row["part_number"]} is marked Exclude from BOM, '
+                            'so it was skipped.'
+                        )
+                    elif p[0] in seen:
                         raise ValueError(
                             'Duplicate part in CSV; combine quantity/references into one row.'
                         )
-                    seen.add(p[0])
-                    mutate(
-                        c,
-                        {
-                            'action': 'line',
-                            'bom_id': bom,
-                            'part_id': p[0],
-                            'quantity': row['quantity'],
-                            'refs': row['references'],
-                        },
-                        user,
-                    )
+                    else:
+                        seen.add(p[0])
+                        mutate(
+                            c,
+                            {
+                                'action': 'line',
+                                'bom_id': bom,
+                                'part_id': p[0],
+                                'quantity': row['quantity'],
+                                'refs': row['references'],
+                            },
+                            user,
+                        )
                 c.execute('RELEASE csv_row')
             except (ValueError, KeyError, OverflowError) as e:
                 c.execute('ROLLBACK TO csv_row')

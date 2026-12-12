@@ -24,6 +24,9 @@
   CAD mappings and BOM lines cleared by a CSV import).
 - The lifecycle label in the parts catalogue is coloured: Active green, Draft yellow, Obsolete
   grey.
+- **Exclude from BOM** checkbox on parts, sent to KiCad as its *Exclude from bill of materials*
+  attribute. Each prefix sets the default for its new parts, and BOM CSV imports skip these
+  parts with a warning. Schema 11: existing parts and prefixes start included.
 - Fixed: a part that reused a deleted draft's id showed that draft's change history.
 - Every part returned by the API, and in the web app's state, includes `allowed`: what the
   current user may do with it. `can_change` now means "may edit the design now", so it is false

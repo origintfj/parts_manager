@@ -27,6 +27,7 @@ SUMMARY_FIELDS = (
     'minimum',
     'created_by_name',
     'agent_edit',
+    'exclude_from_bom',
 )
 SEARCH_FIELDS = (
     'p.ipn',
@@ -68,7 +69,9 @@ def me(user):
 def prefixes(c):
     return [
         dict(r)
-        for r in c.execute('SELECT id,code,description,active FROM part_prefixes ORDER BY code')
+        for r in c.execute(
+            'SELECT id,code,description,active,exclude_from_bom FROM part_prefixes ORDER BY code'
+        )
     ]
 
 

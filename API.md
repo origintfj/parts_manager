@@ -111,11 +111,11 @@ Your user, role and permissions (example above).
 ### `GET /api/prefixes`
 
 ```json
-[{"id": 1, "code": "RES", "description": "Resistors", "active": 1}]
+[{"id": 1, "code": "RES", "description": "Resistors", "active": 1, "exclude_from_bom": 0}]
 ```
 
 Use the `id` of an active prefix as `prefix_id` when creating parts. Only administrators can
-create prefixes.
+create prefixes. `exclude_from_bom` is the default for new parts with that prefix.
 
 ### `GET /api/parts`
 
@@ -158,8 +158,8 @@ curl -s -H "Authorization: Bearer $PARTS_TOKEN" "$PARTS_URL/api/parts/RES-000003
 
 Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycle`,
 `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum`,
-`quantity` (total stock), `created_by`, `created_by_name`, `agent_edit` (1 if the draft is
-open to drafters), `can_change`, `allowed`, and:
+`exclude_from_bom` (1 if KiCad should leave it out of the BOM), `quantity` (total stock),
+`created_by`, `created_by_name`, `agent_edit` (1 if the draft is open to drafters), `can_change`, `allowed`, and:
 
 - `stock` — `[{"location", "quantity"}]`
 - `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url"}]`
@@ -209,7 +209,7 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 
 | Action      | Fields                                                                | Notes |
 | ----------- | --------------------------------------------------------------------- | ----- |
-| `part`      | **Create:** `prefix_id` (required), `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum` (whole number ≥ 0), optional `supplier` + `sku` to add a first supplier entry | Starts in Draft at revision 00. Returns `id` and `part` (with its new `ipn`). |
+| `part`      | **Create:** `prefix_id` (required), `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum` (whole number ≥ 0), `exclude_from_bom` (`1` or `0`; default: the prefix's), optional `supplier` + `sku` to add a first supplier entry | Starts in Draft at revision 00. Returns `id` and `part` (with its new `ipn`). |
 | `part`      | **Edit:** `id` plus any of the fields above except `prefix_id`        | Draft only. |
 | `part`      | `agent_edit`: `1` or `0`, on create or edit                           | Opens the draft to drafters (or closes it). Editors and administrators only. |
 | `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM, CAD mappings and files (not stock or suppliers). Older revisions keep their own lifecycle. |
@@ -279,9 +279,9 @@ CSV must be UTF-8, at most 1 MB and 500 rows.
 
 **BOM** — add `"part_id"` (a draft part you may change) and `"mode"`: `"merge"` (update
 matching lines, keep others) or `"replace"`. Columns `part_number`, `quantity` (required),
-`references`.
+`references`. Rows for parts with `exclude_from_bom: 1` are skipped, with a warning.
 
-The preview returns `preview`, `errors` (by CSV row), `warnings` (possible duplicates) and
+The preview returns `preview`, `errors` (by CSV row), `warnings` (possible duplicates, skipped rows) and
 `preview_digest`. If `errors` is empty, send the same request again with
 `"confirm": true, "preview_digest": "<digest>"`. If anything changed in between, confirming
 fails and you preview again.

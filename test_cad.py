@@ -134,6 +134,45 @@ class CadTests(unittest.TestCase):
             c.execute('UPDATE api_tokens SET expires=?', (int(time.time()) - 1,))
             self.assertIsNone(cad.authenticate(c, 'Token ' + exp))
 
+    def test_exclude_from_bom_defaults_from_prefix(self):
+        self.act(action='prefix', code='MEC', description='Mechanical', exclude_from_bom='1')
+        with app.connect() as c:
+            prefixes = {p['code']: p['exclude_from_bom'] for p in app.catalogue.prefixes(c)}
+        self.assertEqual(prefixes, {'MEC': 1, 'RES': 0})
+        hole = self.act(action='part', prefix_id=2, description='Mounting hole')['id']
+        included = self.act(action='part', prefix_id=2, description='Bracket', exclude_from_bom=0)
+        mid = self.mapping(part_id=hole)['id']
+        with app.connect() as c:
+            flags = dict(c.execute('SELECT id,exclude_from_bom FROM parts').fetchall())
+            row = c.execute(cad.SELECT + ' WHERE m.id=?', (mid,)).fetchone()
+            self.assertEqual(cad.payload(row)['exclude_from_bom'], 'True')
+        self.assertEqual((flags[self.part], flags[hole], flags[included['id']]), (0, 1, 0))
+        # Changing it is an ordinary, logged edit, and copies keep it.
+        self.act(action='part', id=self.part, exclude_from_bom='1')
+        new = self.act(action='revision', id=self.part)['id']
+        copy = self.act(action='duplicate', source_id=self.part)['id']
+        with app.connect() as c:
+            edit = app.history.entries(c, self.part)[0]
+            self.assertEqual(edit['details']['changes'], {'exclude_from_bom': [0, 1]})
+            for part in (new, copy):
+                self.assertEqual(app.lifecycle.part(c, part)['exclude_from_bom'], 1)
+        self.act(action='prefix', id=2, code='MEC', description='Mechanical', exclude_from_bom='0')
+        later = self.act(action='part', prefix_id=2, description='Standoff')['id']
+        with app.connect() as c:
+            self.assertEqual(app.lifecycle.part(c, later)['exclude_from_bom'], 0)
+
+    def test_exclude_from_bom_upgrade_includes_existing_parts(self):
+        with app.connect() as c:
+            for table in ('parts', 'part_prefixes'):
+                c.execute(f'ALTER TABLE {table} DROP COLUMN exclude_from_bom')
+            c.execute('PRAGMA user_version=10')
+        app.init()
+        with app.connect() as c:
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 11)
+            for table in ('parts', 'part_prefixes'):
+                rows = c.execute(f'SELECT exclude_from_bom FROM {table}').fetchall()
+                self.assertEqual([r[0] for r in rows], [0])
+
     def test_simulation_option_and_permanent_tokens(self):
         mid = self.mapping()['id']
         with app.connect() as c:

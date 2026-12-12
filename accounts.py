@@ -208,6 +208,7 @@ def action(c, d, user):
         code = str(d.get('code', '')).strip().upper()
         description = str(d.get('description', '')).strip()
         active = 1 if str(d.get('active', '1')) == '1' else 0
+        exclude = 1 if str(d.get('exclude_from_bom', '0')) in ('1', 'True', 'true') else 0
         if not re.fullmatch('[A-Z]{3}', code):
             raise ValueError('Prefix must be exactly three letters.')
         if not description or len(description) > 500:
@@ -223,13 +224,15 @@ def action(c, d, user):
             ):
                 raise ValueError('An allocated prefix cannot be renamed.')
             c.execute(
-                'UPDATE part_prefixes SET code=?,description=?,active=? WHERE id=?',
-                (code, description, active, id),
+                'UPDATE part_prefixes SET code=?,description=?,active=?,exclude_from_bom=? '
+                'WHERE id=?',
+                (code, description, active, exclude, id),
             )
         else:
             c.execute(
-                'INSERT INTO part_prefixes(code,description,active,next_number) VALUES (?,?,?,0)',
-                (code, description, active),
+                'INSERT INTO part_prefixes(code,description,active,exclude_from_bom,next_number) '
+                'VALUES (?,?,?,?,0)',
+                (code, description, active, exclude),
             )
     elif act == 'remove_prefix':
         id = int(d['id'])

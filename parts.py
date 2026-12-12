@@ -22,6 +22,7 @@ SPEC_FIELDS = [
     'parameters',
     'notes',
     'minimum',
+    'exclude_from_bom',
 ]
 # Text fields saved by the part form (minimum is validated separately).
 TEXT_FIELDS = [
@@ -34,6 +35,28 @@ TEXT_FIELDS = [
     'parameters',
     'notes',
 ]
+
+
+def migrate(c):
+    """Schema 11: parts can be excluded from the BOM, with a default per prefix.
+
+    Every existing part and prefix starts included (0).
+    """
+    if c.execute('PRAGMA user_version').fetchone()[0] >= 11:
+        return
+    if not c.in_transaction:
+        c.execute('BEGIN IMMEDIATE')
+    try:
+        for table in ('parts', 'part_prefixes'):
+            c.execute(
+                f'ALTER TABLE {table} ADD COLUMN exclude_from_bom INTEGER NOT NULL DEFAULT 0 '
+                'CHECK(exclude_from_bom IN (0,1))'
+            )
+        c.execute('PRAGMA user_version=11')
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
 
 
 def integer(v, minimum=0):
@@ -90,13 +113,18 @@ def save_part(c, d, user, origin=None):
                 'Released or obsolete specifications are locked. Create a new revision.'
             )
         # Fields left out of the request keep their current values.
-        kept = {k: current[k] for k in [*TEXT_FIELDS, 'minimum', 'agent_edit']}
+        kept = {k: current[k] for k in [*TEXT_FIELDS, 'minimum', 'agent_edit', 'exclude_from_bom']}
         d = {**kept, **d, 'ipn': current['ipn']}
     else:
         ipn, prefix_id, number, revision = accounts.allocate(c, d)
-        d = {**d, 'ipn': ipn}
+        # A new part takes its prefix's default unless the request says otherwise.
+        default = c.execute(
+            'SELECT exclude_from_bom FROM part_prefixes WHERE id=?', (prefix_id,)
+        ).fetchone()[0]
+        d = {'exclude_from_bom': default, **d, 'ipn': ipn}
     values = {k: clean(d, k, k == 'ipn') for k in TEXT_FIELDS}
     values['minimum'] = integer(d.get('minimum', 0))
+    values['exclude_from_bom'] = cad.flag(d, 'exclude_from_bom')
     values['agent_edit'] = cad.flag(d, 'agent_edit')
     if values['agent_edit'] != (current['agent_edit'] if current else 0) and (
         user and user['role'] not in permissions.STAFF
@@ -112,7 +140,7 @@ def save_part(c, d, user, origin=None):
     values.update(prefix_id=prefix_id, part_number=number, revision=revision)
     values['created_by'] = user['id'] if user else None
     part_id = insert(c, 'parts', values)
-    fields = {k: values[k] for k in [*TEXT_FIELDS[1:], 'minimum'] if values[k]}
+    fields = {k: values[k] for k in [*TEXT_FIELDS[1:], 'minimum', 'exclude_from_bom'] if values[k]}
     history.log(c, part_id, user, 'created', **(origin or {}), fields=fields)
     supplier, sku = clean(d, 'supplier'), clean(d, 'sku')
     if supplier or sku:
@@ -337,7 +365,7 @@ def delete_part(c, d, user):
     files = c.execute(
         'SELECT name,stored FROM attachments WHERE part_id=?', (part['id'],)
     ).fetchall()
-    fields = {k: part[k] for k in [*TEXT_FIELDS[1:], 'minimum'] if part[k]}
+    fields = {k: part[k] for k in [*TEXT_FIELDS[1:], 'minimum', 'exclude_from_bom'] if part[k]}
     history.log(
         c, part['id'], user, 'deleted', fields=fields, attachments=[f['name'] for f in files]
     )

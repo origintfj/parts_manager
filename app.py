@@ -22,6 +22,7 @@ import catalogue
 import csv_imports
 import history
 import lifecycle
+import parts
 import permissions
 import sessions
 import structure
@@ -116,7 +117,8 @@ def init():
 
     PRAGMA user_version records the schema version: 2 accounts/numbering, 3 lifecycle,
     4 settings, 5 unified parts, 7 CAD mappings and KiCad tokens, 8 drafter role,
-    9 personal API tokens, 10 change log, deleting drafts and files, drafts open to drafters.
+    9 personal API tokens, 10 change log, deleting drafts and files, drafts open to drafters,
+    11 exclude from BOM.
     """
     accounts.password_policy()  # Fail clearly on invalid installation policy.
     DATA.mkdir(parents=True, exist_ok=True)
@@ -134,6 +136,7 @@ def init():
         accounts.migrate_drafter(c)
         cad.migrate_scopes(c)
         history.migrate(c)
+        parts.migrate(c)
 
 
 def rows(c, sql, args=()):

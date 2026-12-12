@@ -80,6 +80,28 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_import(d)
 
+    def test_bom_import_skips_parts_excluded_from_bom(self):
+        parent = self.act(action='part', prefix_id=1)['id']
+        self.act(action='part', prefix_id=1)
+        self.act(action='part', prefix_id=1, exclude_from_bom=1)
+        d = {
+            'kind': 'bom',
+            'part_id': parent,
+            'mode': 'merge',
+            'csv': 'part_number,quantity,references\nTST-000001-00,1,R1\nTST-000002-00,4,H1-H4\n',
+        }
+        preview = self.run_import(d)
+        self.assertEqual(preview['errors'], [])
+        self.assertEqual([x['ipn'] for x in preview['preview']], ['TST-000001-00'])
+        self.assertIn('Row 3: TST-000002-00 is marked Exclude from BOM', preview['warnings'][0])
+        self.assertTrue(
+            self.run_import({**d, 'confirm': True, 'preview_digest': preview['preview_digest']})[
+                'saved'
+            ]
+        )
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM lines').fetchone()[0], 1)
+
     def test_terminal_empty_bom_and_templates(self):
         p = self.act(action='part', prefix_id=1)['id']
         self.act(action='assembly_bom', id=p)

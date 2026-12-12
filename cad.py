@@ -240,7 +240,8 @@ def authenticate_api(c, header):
     return {**user, 'token_id': token['id']}
 
 
-SELECT = """SELECT m.*,p.ipn,p.description,p.manufacturer,p.mpn,p.lifecycle,p.prefix_id,p.parameters
+SELECT = """SELECT m.*,p.ipn,p.description,p.manufacturer,p.mpn,p.lifecycle,p.prefix_id,p.parameters,
+          p.exclude_from_bom
           FROM cad_mappings m JOIN parts p ON p.id=m.part_id"""
 
 
@@ -266,7 +267,7 @@ def payload(r):
         'symbolIdStr': r['symbol'],
         'description': r['description'],
         'keywords': ' '.join((r['ipn'], r['mpn'], r['manufacturer'], r['parameters'])),
-        'exclude_from_bom': 'False',
+        'exclude_from_bom': 'True' if r['exclude_from_bom'] else 'False',
         'exclude_from_board': 'False',
         'exclude_from_sim': 'True' if r['exclude_from_sim'] else 'False',
         'fields': fields,

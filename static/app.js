@@ -94,6 +94,10 @@ function field(label, name, value = '', type = 'text', required = false) {
 function area(label, name, value = '') {
   return `<label class="field wide">${label}<textarea name="${name}">${esc(value)}</textarea></label>`;
 }
+// The hidden 0 is sent when the box is unticked; a ticked box overrides it.
+function check(label, name, checked) {
+  return `<input type="hidden" name="${name}" value="0"><label class="check wide"><input type="checkbox" name="${name}" value="1" ${checked ? 'checked' : ''}> ${label}</label>`;
+}
 function open(title, html) {
   $('#dialog-title').textContent = title;
   $('#dialog-body').innerHTML = html;
@@ -200,8 +204,15 @@ function baseEditPart(id) {
             .join(
               ''
             )}</select><span class="muted">Number assigned on save; revision starts at 00.</span></label>`
-    }${field('Manufacturer part number', 'mpn', p.mpn)}${field('Manufacturer', 'manufacturer', p.manufacturer)}${field('Category', 'category', p.category)}${field('Package / footprint', 'package', p.package)}${field('Minimum stock', 'minimum', p.minimum ?? 0, 'number')}${area('Description', 'description', p.description)}${area('Parameters (for example: 10 kΩ · 1% · 100 mW)', 'parameters', p.parameters)}${area('Notes', 'notes', p.notes)}</div><div class="actions"><button class="primary" type="submit">Save part</button></div></form>`
+    }${field('Manufacturer part number', 'mpn', p.mpn)}${field('Manufacturer', 'manufacturer', p.manufacturer)}${field('Category', 'category', p.category)}${field('Package / footprint', 'package', p.package)}${field('Minimum stock', 'minimum', p.minimum ?? 0, 'number')}${area('Description', 'description', p.description)}${area('Parameters (for example: 10 kΩ · 1% · 100 mW)', 'parameters', p.parameters)}${area('Notes', 'notes', p.notes)}${check('Exclude from BOM (for example mounting holes, fiducials and logos)', 'exclude_from_bom', p.exclude_from_bom)}</div><div class="actions"><button class="primary" type="submit">Save part</button></div></form>`
   );
+  // A new part starts with its prefix's default.
+  if (!id)
+    $('#part-form [name="prefix_id"]').onchange = (e) => {
+      const prefix = state.prefixes.find((x) => x.id === Number(e.target.value));
+      $('#part-form [name="exclude_from_bom"][type="checkbox"]').checked =
+        !!prefix?.exclude_from_bom;
+    };
   bindForm('#part-form', { action: 'part', ...(id ? { id } : {}) }, (r) => showPart(Number(r.id)));
 }
 async function baseShowPart(id) {
@@ -211,7 +222,7 @@ async function baseShowPart(id) {
   if (!p) return;
   open(
     p.ipn,
-    `<div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button>${p.prefix_id ? '<button id="new-revision">New revision</button>' : ''}</div></div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}<h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td><button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label></div><div class="actions"><button type="submit">Add supplier</button></div></form><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file"><a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><button type="submit">Upload</button></form><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username) || 'Legacy / unknown'}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}`
+    `<div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button>${p.prefix_id ? '<button id="new-revision">New revision</button>' : ''}</div></div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}<h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td><button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label></div><div class="actions"><button type="submit">Add supplier</button></div></form><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file"><a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><button type="submit">Upload</button></form><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username) || 'Legacy / unknown'}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}`
   );
   if ($('#new-revision'))
     $('#new-revision').onclick = () =>
@@ -406,11 +417,11 @@ function renderAdmin() {
   const data = users ? state.users : state.prefixes;
   $('#content').innerHTML = data.length
     ? table(
-        users ? ['Username', 'Role', 'Status'] : ['Prefix', 'Description', 'Status'],
+        users ? ['Username', 'Role', 'Status'] : ['Prefix', 'Description', 'New parts', 'Status'],
         data
           .map(
             (x) =>
-              `<tr><td><button class="part-link" data-${users ? 'user' : 'prefix'}="${x.id}">${esc(users ? x.username : x.code)}</button></td><td>${esc(users ? x.role : x.description)}</td><td>${x.active ? 'Active' : 'Inactive'}</td></tr>`
+              `<tr><td><button class="part-link" data-${users ? 'user' : 'prefix'}="${x.id}">${esc(users ? x.username : x.code)}</button></td><td>${esc(users ? x.role : x.description)}</td>${users ? '' : `<td>${x.exclude_from_bom ? 'Excluded from BOM' : 'In BOM'}</td>`}<td>${x.active ? 'Active' : 'Inactive'}</td></tr>`
           )
           .join('')
       )
@@ -454,7 +465,7 @@ function editPrefix(id) {
         [0, 'Inactive'],
       ],
       p.active
-    )}</div><p class="muted">Used prefixes cannot be renamed or deleted. Deactivate one to stop new parts and revisions using it.</p><div class="actions">${id ? '<button type="button" id="delete-prefix">Delete unused prefix</button>' : ''}<button type="submit" class="primary">Save prefix</button></div></form>`
+    )}${check('Exclude new parts from the BOM by default', 'exclude_from_bom', p.exclude_from_bom)}</div><p class="muted">Used prefixes cannot be renamed or deleted. Deactivate one to stop new parts and revisions using it.</p><div class="actions">${id ? '<button type="button" id="delete-prefix">Delete unused prefix</button>' : ''}<button type="submit" class="primary">Save prefix</button></div></form>`
   );
   bindForm('#prefix-form', { action: 'prefix', ...(id ? { id } : {}) }, () => $('#dialog').close());
   if (id)
@@ -1144,6 +1155,7 @@ function duplicatePart(sourceId) {
     'minimum',
   ])
     form.elements[key].value = p[key] ?? '';
+  form.querySelector('[name="exclude_from_bom"][type="checkbox"]').checked = !!p.exclude_from_bom;
   form.elements.prefix_id.value = state.prefixes.some((x) => x.id === p.prefix_id && x.active)
     ? String(p.prefix_id)
     : '';

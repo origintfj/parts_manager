@@ -75,7 +75,8 @@ Sign in as the administrator and work through the sidebar:
    exactly three capital letters with a description, e.g. `RES` Resistors, `CAP` Capacitors,
    `PCB` Circuit boards. Part numbers are allocated per prefix as `RES-000000-00`,
    `RES-000001-00`, … (prefix, six-digit number, two-digit revision). Numbers are never
-   reused. A prefix in use cannot be renamed or deleted, only deactivated.
+   reused. A prefix in use cannot be renamed or deleted, only deactivated. Tick *Exclude new
+   parts from the BOM by default* for prefixes such as mounting holes or fiducials.
 2. **Users** — add accounts with one of these roles:
 
    | Role          | Can do                                                                  |
@@ -142,6 +143,8 @@ to `/data` and `8080`; use `DATA_PATH` and the Compose port mapping instead.
 **+ Add part** chooses a prefix and allocates the next number at revision `00`. Parts have
 manufacturer, manufacturer part number (MPN), description, category, package, parameters,
 notes and a minimum stock level. Categories, parameters and locations are free text.
+*Exclude from BOM* starts with the prefix's default and can be changed on a draft; KiCad
+then leaves the part out of its BOM.
 
 Every part has a lifecycle:
 
@@ -232,7 +235,8 @@ RES-000000-00,2,"R1,R2"
 CAP-000000-00,1,C1
 ```
 
-*Merge* updates matching lines and keeps the others; *Replace* replaces the whole BOM.
+*Merge* updates matching lines and keeps the others; *Replace* replaces the whole BOM. Rows for
+parts marked *Exclude from BOM* are skipped, with a warning in the preview.
 
 Both imports show a preview first (nothing is saved and no numbers are used), with errors
 per row and warnings about possible duplicates. Confirming saves everything in one
@@ -255,7 +259,8 @@ catalogue directly in KiCad schematics.
 
 The symbol and footprint libraries named in mappings must be installed in KiCad under the
 same nicknames. Tokens are read-only and can only read the catalogue (not stock,
-attachments or accounts). Revoke tokens from the same screen. Obsolete parts disappear from
+attachments or accounts). Revoke tokens from the same screen. Parts marked *Exclude from BOM*
+are sent to KiCad with its *Exclude from bill of materials* attribute set. Obsolete parts disappear from
 KiCad's chooser but existing designs can still resolve them.
 
 ## Using it from scripts and AI agents
