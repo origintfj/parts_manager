@@ -231,6 +231,16 @@ tbody tr:last-child td {
   border-radius: 4px;
   font-size: 12px;
 }
+.callout {
+  background: #eaf1f8;
+  color: #2f4a63;
+  padding: 12px 16px;
+  border-radius: 6px;
+  line-height: 1.5;
+}
+.callout button {
+  margin-top: 8px;
+}
 .warn {
   background: #fff0d8;
   color: #8a5310;
@@ -304,6 +314,11 @@ dialog::backdrop {
 .field textarea,
 .field select {
   margin-top: 6px;
+}
+.field input[readonly] {
+  background: #eef1f4;
+  color: #6b7f92;
+  cursor: not-allowed;
 }
 .wide {
   grid-column: 1/-1;

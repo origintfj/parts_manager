@@ -33,7 +33,9 @@
   Its name, symbol, footprint and reference stay locked, and mappings can't be added or
   removed, until a new revision. Changes are logged in the change history but can't be undone
   from it once the part is released. New `allowed.cad_details` and
-  `permissions.change_released_cad_details`.
+  `permissions.change_released_cad_details`. A released part's details say so at the top, with
+  an *Edit CAD mapping settings* button that jumps to the mappings; there each mapping has an
+  **Edit settings** button, and the locked fields are greyed out and labelled *locked*.
 - Fixed: a part that reused a deleted draft's id showed that draft's change history.
 - Every part returned by the API, and in the web app's state, includes `allowed`: what the
   current user may do with it. `can_change` now means "may edit the design now", so it is false

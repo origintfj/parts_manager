@@ -578,8 +578,10 @@ async function lifecycleShowPart(id) {
   const writable = can(p, 'edit');
   if (p.lifecycle !== 'draft') $('#edit-part').hidden = true;
   const panel = document.createElement('section');
-  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}${p.lifecycle === 'draft' && p.agent_edit ? ' · <span class="badge">Open to drafters</span>' : ''}</p>` : ''}${(can(p, 'lifecycle') && p.lifecycle !== 'obsolete') || can(p, 'delete') ? `<div class="actions">${can(p, 'lifecycle') && p.lifecycle === 'draft' ? '<button id="release-part" class="primary">Release as Active</button>' : ''}${can(p, 'lifecycle') && p.lifecycle !== 'obsolete' ? '<button id="obsolete-part">Mark Obsolete</button>' : ''}${can(p, 'delete') ? '<button id="delete-part" class="danger">Delete draft</button>' : ''}</div>` : ''}<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused, even when a draft is deleted.</p>`;
+  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}${p.lifecycle === 'draft' && p.agent_edit ? ' · <span class="badge">Open to drafters</span>' : ''}</p>` : ''}${(can(p, 'lifecycle') && p.lifecycle !== 'obsolete') || can(p, 'delete') ? `<div class="actions">${can(p, 'lifecycle') && p.lifecycle === 'draft' ? '<button id="release-part" class="primary">Release as Active</button>' : ''}${can(p, 'lifecycle') && p.lifecycle !== 'obsolete' ? '<button id="obsolete-part">Mark Obsolete</button>' : ''}${can(p, 'delete') ? '<button id="delete-part" class="danger">Delete draft</button>' : ''}</div>` : ''}<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused, even when a draft is deleted.</p>${p.lifecycle !== 'draft' && can(p, 'cad_details') ? `<p class="callout">You can still change each CAD mapping’s value, datasheet, simulation, preferred and enabled settings on this ${esc(p.lifecycle)} part.<br><button type="button" id="goto-cad">Edit CAD mapping settings</button></p>` : ''}`;
   $('#dialog-body').prepend(panel);
+  if ($('#goto-cad'))
+    $('#goto-cad').onclick = () => $('#cad-section')?.scrollIntoView({ behavior: 'smooth' });
   const transition = (target) =>
     guard(async () => {
       if (
@@ -978,28 +980,32 @@ async function cadShowPart(id) {
     // Released parts: editors and administrators may still change display settings.
     detailsOnly = !editable && can(p, 'cad_details');
   const section = document.createElement('section');
+  section.id = 'cad-section';
   section.innerHTML =
     '<h3>CAD mappings</h3><p class="muted">Symbol and footprint library references for KiCad. Each mapping appears as a separate choice. Libraries must be installed in KiCad.</p>' +
+    (detailsOnly
+      ? '<p class="callout">This part is released, but you can still change each mapping’s value, datasheet, simulation, preferred and enabled settings: use <strong>Edit settings</strong>. Its name, symbol, footprint and reference are locked; create a new revision to change those or to add or remove mappings.</p>'
+      : '') +
     (items.length
       ? table(
           ['Mapping', 'Symbol', 'Footprint', 'Value', ''],
           items
             .map(
               (m) =>
-                `<tr><td>${esc(m.label)} ${m.is_default ? '<span class="badge">Default</span>' : ''}${!m.enabled ? '<span class="badge">Disabled</span>' : ''}${m.exclude_from_sim ? '<span class="badge">Excluded from simulation</span>' : ''}</td><td>${esc(m.symbol)}</td><td>${esc(m.footprint) || '—'}</td><td>${esc(m.value) || '—'}</td><td>${editable ? `<button data-edit-cad="${m.id}">Edit</button> <button data-remove-cad="${m.id}">Remove</button>` : detailsOnly ? `<button data-edit-cad="${m.id}">Edit</button>` : ''}</td></tr>`
+                `<tr><td>${esc(m.label)} ${m.is_default ? '<span class="badge">Default</span>' : ''}${!m.enabled ? '<span class="badge">Disabled</span>' : ''}${m.exclude_from_sim ? '<span class="badge">Excluded from simulation</span>' : ''}</td><td>${esc(m.symbol)}</td><td>${esc(m.footprint) || '—'}</td><td>${esc(m.value) || '—'}</td><td>${editable ? `<button data-edit-cad="${m.id}">Edit</button> <button data-remove-cad="${m.id}">Remove</button>` : detailsOnly ? `<button data-edit-cad="${m.id}">Edit settings</button>` : ''}</td></tr>`
             )
             .join('')
         )
       : '<p>No CAD mappings yet.</p>') +
     (editable
       ? '<button id="add-cad">+ Add CAD mapping</button>'
-      : '<p class="muted">' +
-        (detailsOnly
-          ? 'Released: you can change a mapping’s value, datasheet, simulation, preferred and enabled settings. Create a new revision to change its name, symbol, footprint or reference, or to add or remove mappings.'
-          : p.lifecycle !== 'draft'
+      : detailsOnly
+        ? ''
+        : '<p class="muted">' +
+          (p.lifecycle !== 'draft'
             ? 'Create a new revision to change CAD mappings.'
             : 'You cannot edit this draft.') +
-        '</p>');
+          '</p>');
   $('#dialog-body').append(section);
   if (editable || detailsOnly)
     section.querySelectorAll('[data-edit-cad]').forEach(
@@ -1026,12 +1032,16 @@ async function cadShowPart(id) {
 }
 function editCad(partId, m, detailsOnly = false) {
   open(
-    m.id ? 'Edit CAD mapping' : 'Add CAD mapping',
+    detailsOnly ? 'Edit CAD mapping settings' : m.id ? 'Edit CAD mapping' : 'Add CAD mapping',
     `<form id="cad-form"><div class="grid">${field('Mapping name (e.g. Standard)', 'label', m.label, 'text', true)}${field('Symbol (e.g. Device:R)', 'symbol', m.symbol, 'text', true)}${field('Footprint (e.g. Resistor_SMD:R_0603_1608Metric)', 'footprint', m.footprint)}${field('Schematic value (blank uses internal part number)', 'value', m.value)}${field('Reference prefix (e.g. R, C or U)', 'reference', m.reference || 'U', 'text', true)}${field('Datasheet URL', 'datasheet', m.datasheet, 'url')}<label class="check"><input name="enabled" type="checkbox" ${m.enabled !== 0 ? 'checked' : ''}> Enable in KiCad</label><label class="check"><input name="exclude_from_sim" type="checkbox" ${m.exclude_from_sim ? 'checked' : ''}> Exclude from simulation</label><label class="check"><input name="is_default" type="checkbox" ${m.is_default ? 'checked' : ''}> Preferred mapping</label></div><p class="muted">Preferred mappings are listed first in Parts Manager. KiCad can select any enabled mapping; it does not automatically choose the preferred one. ${detailsOnly ? 'This part is released: its name, symbol, footprint and reference are locked.' : 'Release locks the name, symbol, footprint and reference of every mapping.'}</p><div class="actions"><button type="button" id="cancel-cad">Back to part</button><button type="submit" class="primary">Save mapping</button></div></form>`
   );
   if (detailsOnly)
-    for (const name of ['label', 'symbol', 'footprint', 'reference'])
-      $('#cad-form').elements[name].readOnly = true;
+    for (const name of ['label', 'symbol', 'footprint', 'reference']) {
+      const input = $('#cad-form').elements[name];
+      input.readOnly = true;
+      input.title = 'Locked on release. Create a new revision to change it.';
+      input.previousSibling.textContent += ' — locked';
+    }
   $('#cancel-cad').onclick = () => guard(() => showPart(partId));
   $('#cad-form').onsubmit = (e) =>
     guard(async () => {
