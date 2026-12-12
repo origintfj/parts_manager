@@ -44,7 +44,9 @@ also need `Content-Type: application/json`. No cookies or other headers are need
   specification, BOM and CAD mappings.
 - **Lifecycle** — `draft` → `active` (released) → `obsolete`, or `draft` → `obsolete`.
   Only drafts can be edited: specification, BOM, CAD mappings and attachments are locked on
-  release. To change a released part, create a new revision. Stock and suppliers can be
+  release. To change a released part, create a new revision. One exception: on a released
+  part, Editors and Administrators may still change a CAD mapping's value, datasheet,
+  simulation, preferred and enabled settings (not its name, symbol, footprint or reference). Stock and suppliers can be
   changed in any state. Each revision has its own lifecycle: releasing a new revision leaves
   older ones active (usable in BOMs, stock and KiCad) until each is made obsolete.
 - **BOM** — any draft part can have one BOM. Each line points to an exact part revision with a
@@ -74,10 +76,11 @@ Every part in a response tells you what *you* may do with it:
 
 - `can_change` — you may edit its design (specification, BOM, CAD mappings) now. False for
   released parts, for everyone.
-- `allowed` — the full answer: `{"edit", "suppliers", "stock", "attach",
+- `allowed` — the full answer: `{"edit", "cad_details", "suppliers", "stock", "attach",
   "delete_attachments", "restore_attachments", "lifecycle", "share", "delete", "revise"}`,
   each `true` or `false`. `share` is changing `agent_edit`; `revise` is creating a new
-  revision or duplicate.
+  revision or duplicate; `cad_details` is changing the value, datasheet, simulation,
+  preferred and enabled settings of existing CAD mappings (also after release, for staff).
 
 Check `allowed` before acting rather than relying on errors. `GET /api/me` describes your
 role's permissions in general.
@@ -237,8 +240,8 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 
 | Action       | Fields | Notes |
 | ------------ | ------ | ----- |
-| `cad_save`   | `part_id`, `label` (name), `symbol` (`Library:Symbol`, e.g. `Device:R`), `reference` (letters, e.g. `R`), optional `footprint` (`Library:Footprint`), `value`, `datasheet` (http/https URL), `is_default`, `enabled` (default true), `exclude_from_sim` (default false). Add `id` to edit an existing mapping. | Draft parts only. Returns the mapping `id`. |
-| `cad_remove` | `part_id`, `id` | |
+| `cad_save`   | `part_id`, `label` (name), `symbol` (`Library:Symbol`, e.g. `Device:R`), `reference` (letters, e.g. `R`), optional `footprint` (`Library:Footprint`), `value`, `datasheet` (http/https URL), `is_default`, `enabled` (default true), `exclude_from_sim` (default false). Add `id` to edit an existing mapping. | Draft parts only, except that Editors and Administrators may edit an existing mapping on a released part as long as `label`, `symbol`, `footprint` and `reference` stay the same. Returns the mapping `id`. |
+| `cad_remove` | `part_id`, `id` | Draft parts only. |
 
 ## Files: `POST /api/upload`
 

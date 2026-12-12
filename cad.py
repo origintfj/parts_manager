@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 import history
 import lifecycle
+import permissions
 
 COLUMNS = (
     'label',
@@ -25,6 +26,10 @@ COLUMNS = (
     'enabled',
     'exclude_from_sim',
 )
+# What a mapping on a released part may still change: display and convenience fields that
+# alter neither the board nor the netlist. Symbol, footprint, label (part of the KiCad symbol
+# name in existing schematics) and reference stay locked with the revision.
+RELEASED_EDITABLE = ('value', 'datasheet', 'is_default', 'enabled', 'exclude_from_sim')
 
 
 def migrate(c):
@@ -144,7 +149,10 @@ def action(c, d, user):
     if user['role'] == 'viewer':
         raise PermissionError('Read-only account.')
     part = lifecycle.part(c, int(d['part_id']))
-    if part['lifecycle'] != 'draft':
+    released = part['lifecycle'] != 'draft'
+    if released and not (
+        action == 'cad_save' and d.get('id') and permissions.allowed(user, part)['cad_details']
+    ):
         raise ValueError('CAD mappings are locked. Create a new revision to change them.')
     mapping_id = int(d['id']) if d.get('id') else None
     if (
@@ -176,6 +184,14 @@ def action(c, d, user):
         raise ValueError('Use an http or https datasheet URL.')
     values['exclude_from_sim'] = flag(d, 'exclude_from_sim')
     values.update(is_default=flag(d, 'is_default'), enabled=flag(d, 'enabled', True))
+    if released and any(
+        values[key] != current[key] for key in COLUMNS if key not in RELEASED_EDITABLE
+    ):
+        raise ValueError(
+            'On a released part only the value, datasheet, simulation, preferred and enabled '
+            'settings of a CAD mapping can change. Create a new revision to change its name, '
+            'symbol, footprint or reference.'
+        )
     if values['is_default'] and not values['enabled']:
         raise ValueError('A default mapping must be enabled.')
     if values['is_default']:

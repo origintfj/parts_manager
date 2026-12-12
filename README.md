@@ -150,7 +150,9 @@ Every part has a lifecycle:
 
 - **Draft** — new parts start here. The specification, BOM and CAD mappings can be edited.
 - **Active** — *Release as Active* locks the specification, BOM, CAD mappings and files. A part
-  with a BOM can only be released when every part in its BOM is Active.
+  with a BOM can only be released when every part in its BOM is Active. Editors and
+  Administrators can still change a released mapping's value, datasheet, simulation, preferred
+  and enabled settings; its name, symbol, footprint and reference stay locked.
 - **Obsolete** — kept with its stock and history, but cannot be added to new BOM lines.
 
 Each revision has its own lifecycle. Releasing `-01` does not change `-00`: both stay Active,
@@ -250,7 +252,10 @@ catalogue directly in KiCad schematics.
 1. Open a **Draft** part and add a **CAD mapping**: a name, KiCad symbol (e.g. `Device:R`),
    optional footprint (e.g. `Resistor_SMD:R_0603_1608Metric`), value, reference prefix
    (e.g. `R`) and optional datasheet URL. A part can have several mappings.
-2. Release the part. Mappings are locked with the revision.
+2. Release the part. Each mapping's name, symbol, footprint and reference are locked with the
+   revision; Editors and Administrators can still change its value, datasheet, simulation,
+   preferred and enabled settings. KiCad copies these into a symbol when it is placed, so
+   existing schematics pick up a change only through *Update Symbols from Library*.
 3. Open **KiCad integration** in the sidebar and create a token. Tick *Include draft parts*
    if you also want drafts in KiCad. Lifetime 0 days means it never expires.
 4. **Download the `.kicad_httplib` file straight away** — the token is shown only once.

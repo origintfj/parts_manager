@@ -11,6 +11,7 @@ PERMISSIONS = {
     'admin': {
         'create_parts': True,
         'change_parts': 'all',
+        'change_released_cad_details': True,
         'change_lifecycle': True,
         'adjust_stock': True,
         'change_suppliers': 'all',
@@ -24,6 +25,7 @@ PERMISSIONS = {
     'editor': {
         'create_parts': True,
         'change_parts': 'all',
+        'change_released_cad_details': True,
         'change_lifecycle': True,
         'adjust_stock': True,
         'change_suppliers': 'all',
@@ -37,6 +39,7 @@ PERMISSIONS = {
     'drafter': {
         'create_parts': True,
         'change_parts': 'own_or_open_drafts',
+        'change_released_cad_details': False,
         'change_lifecycle': False,
         'adjust_stock': False,
         'change_suppliers': 'own_or_open_drafts',
@@ -50,6 +53,7 @@ PERMISSIONS = {
     'viewer': {
         'create_parts': False,
         'change_parts': 'none',
+        'change_released_cad_details': False,
         'change_lifecycle': False,
         'adjust_stock': False,
         'change_suppliers': 'none',
@@ -77,6 +81,9 @@ def allowed(user, part):
     workable = staff or (role == 'drafter' and draft and (own or bool(part['agent_edit'])))
     return {
         'edit': draft and workable,
+        # Value, datasheet, simulation, preferred and enabled of existing CAD mappings
+        # (cad.RELEASED_EDITABLE): like 'edit' on drafts, and still open to staff after release.
+        'cad_details': (draft and workable) or staff,
         'suppliers': workable,
         'stock': staff,
         'attach': draft and workable,
@@ -95,6 +102,7 @@ HANDLER_LOCKS = ('edit', 'share', 'delete', 'attach', 'delete_attachments', 'res
 
 DENIED = {
     'edit': 'Drafters can only change their own drafts, or drafts opened to drafters.',
+    'cad_details': 'Only editors and administrators can change CAD mappings on released parts.',
     'suppliers': 'Drafters can only change suppliers on their own drafts, or drafts opened to drafters.',
     'stock': 'Only editors and administrators can adjust stock.',
     'attach': 'Drafters can only attach files to their own drafts, or drafts opened to drafters.',

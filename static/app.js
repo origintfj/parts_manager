@@ -974,7 +974,9 @@ async function cadShowPart(id) {
   const p = state.parts.find((x) => x.id === Number(id));
   if (!p) return;
   const items = await api('/api/cad?part_id=' + id),
-    editable = can(p, 'edit');
+    editable = can(p, 'edit'),
+    // Released parts: editors and administrators may still change display settings.
+    detailsOnly = !editable && can(p, 'cad_details');
   const section = document.createElement('section');
   section.innerHTML =
     '<h3>CAD mappings</h3><p class="muted">Symbol and footprint library references for KiCad. Each mapping appears as a separate choice. Libraries must be installed in KiCad.</p>' +
@@ -984,7 +986,7 @@ async function cadShowPart(id) {
           items
             .map(
               (m) =>
-                `<tr><td>${esc(m.label)} ${m.is_default ? '<span class="badge">Default</span>' : ''}${!m.enabled ? '<span class="badge">Disabled</span>' : ''}${m.exclude_from_sim ? '<span class="badge">Excluded from simulation</span>' : ''}</td><td>${esc(m.symbol)}</td><td>${esc(m.footprint) || '—'}</td><td>${esc(m.value) || '—'}</td><td>${editable ? `<button data-edit-cad="${m.id}">Edit</button> <button data-remove-cad="${m.id}">Remove</button>` : ''}</td></tr>`
+                `<tr><td>${esc(m.label)} ${m.is_default ? '<span class="badge">Default</span>' : ''}${!m.enabled ? '<span class="badge">Disabled</span>' : ''}${m.exclude_from_sim ? '<span class="badge">Excluded from simulation</span>' : ''}</td><td>${esc(m.symbol)}</td><td>${esc(m.footprint) || '—'}</td><td>${esc(m.value) || '—'}</td><td>${editable ? `<button data-edit-cad="${m.id}">Edit</button> <button data-remove-cad="${m.id}">Remove</button>` : detailsOnly ? `<button data-edit-cad="${m.id}">Edit</button>` : ''}</td></tr>`
             )
             .join('')
         )
@@ -992,21 +994,25 @@ async function cadShowPart(id) {
     (editable
       ? '<button id="add-cad">+ Add CAD mapping</button>'
       : '<p class="muted">' +
-        (p.lifecycle !== 'draft'
-          ? 'Create a new revision to change CAD mappings.'
-          : 'You cannot edit this draft.') +
+        (detailsOnly
+          ? 'Released: you can change a mapping’s value, datasheet, simulation, preferred and enabled settings. Create a new revision to change its name, symbol, footprint or reference, or to add or remove mappings.'
+          : p.lifecycle !== 'draft'
+            ? 'Create a new revision to change CAD mappings.'
+            : 'You cannot edit this draft.') +
         '</p>');
   $('#dialog-body').append(section);
-  if (editable) {
-    section.querySelector('#add-cad').onclick = () => editCad(id, {});
+  if (editable || detailsOnly)
     section.querySelectorAll('[data-edit-cad]').forEach(
       (b) =>
         (b.onclick = () =>
           editCad(
             id,
-            items.find((m) => m.id === Number(b.dataset.editCad))
+            items.find((m) => m.id === Number(b.dataset.editCad)),
+            detailsOnly
           ))
     );
+  if (editable) {
+    section.querySelector('#add-cad').onclick = () => editCad(id, {});
     section.querySelectorAll('[data-remove-cad]').forEach(
       (b) =>
         (b.onclick = () =>
@@ -1018,11 +1024,14 @@ async function cadShowPart(id) {
     );
   }
 }
-function editCad(partId, m) {
+function editCad(partId, m, detailsOnly = false) {
   open(
     m.id ? 'Edit CAD mapping' : 'Add CAD mapping',
-    `<form id="cad-form"><div class="grid">${field('Mapping name (e.g. Standard)', 'label', m.label, 'text', true)}${field('Symbol (e.g. Device:R)', 'symbol', m.symbol, 'text', true)}${field('Footprint (e.g. Resistor_SMD:R_0603_1608Metric)', 'footprint', m.footprint)}${field('Schematic value (blank uses internal part number)', 'value', m.value)}${field('Reference prefix (e.g. R, C or U)', 'reference', m.reference || 'U', 'text', true)}${field('Datasheet URL', 'datasheet', m.datasheet, 'url')}<label class="check"><input name="enabled" type="checkbox" ${m.enabled !== 0 ? 'checked' : ''}> Enable in KiCad</label><label class="check"><input name="exclude_from_sim" type="checkbox" ${m.exclude_from_sim ? 'checked' : ''}> Exclude from simulation</label><label class="check"><input name="is_default" type="checkbox" ${m.is_default ? 'checked' : ''}> Preferred mapping</label></div><p class="muted">Preferred mappings are listed first in Parts Manager. KiCad can select any enabled mapping; it does not automatically choose the preferred one. Release locks all mappings.</p><div class="actions"><button type="button" id="cancel-cad">Back to part</button><button type="submit" class="primary">Save mapping</button></div></form>`
+    `<form id="cad-form"><div class="grid">${field('Mapping name (e.g. Standard)', 'label', m.label, 'text', true)}${field('Symbol (e.g. Device:R)', 'symbol', m.symbol, 'text', true)}${field('Footprint (e.g. Resistor_SMD:R_0603_1608Metric)', 'footprint', m.footprint)}${field('Schematic value (blank uses internal part number)', 'value', m.value)}${field('Reference prefix (e.g. R, C or U)', 'reference', m.reference || 'U', 'text', true)}${field('Datasheet URL', 'datasheet', m.datasheet, 'url')}<label class="check"><input name="enabled" type="checkbox" ${m.enabled !== 0 ? 'checked' : ''}> Enable in KiCad</label><label class="check"><input name="exclude_from_sim" type="checkbox" ${m.exclude_from_sim ? 'checked' : ''}> Exclude from simulation</label><label class="check"><input name="is_default" type="checkbox" ${m.is_default ? 'checked' : ''}> Preferred mapping</label></div><p class="muted">Preferred mappings are listed first in Parts Manager. KiCad can select any enabled mapping; it does not automatically choose the preferred one. ${detailsOnly ? 'This part is released: its name, symbol, footprint and reference are locked.' : 'Release locks the name, symbol, footprint and reference of every mapping.'}</p><div class="actions"><button type="button" id="cancel-cad">Back to part</button><button type="submit" class="primary">Save mapping</button></div></form>`
   );
+  if (detailsOnly)
+    for (const name of ['label', 'symbol', 'footprint', 'reference'])
+      $('#cad-form').elements[name].readOnly = true;
   $('#cancel-cad').onclick = () => guard(() => showPart(partId));
   $('#cad-form').onsubmit = (e) =>
     guard(async () => {

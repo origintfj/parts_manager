@@ -9,6 +9,7 @@ from pathlib import Path
 
 import app
 import cad
+import permissions
 import sessions
 
 
@@ -70,7 +71,7 @@ class CadTests(unittest.TestCase):
             self.act(user=self.reader, action='cad_remove', part_id=self.part, id=first)
         self.act(action='lifecycle', id=self.part, lifecycle='active')
         with self.assertRaises(ValueError):
-            self.mapping(id=first, value='20k')
+            self.mapping(id=first, symbol='Device:R_Small')
         with self.assertRaises(ValueError):
             self.act(action='cad_remove', part_id=self.part, id=first)
         new = self.act(action='revision', id=self.part)['id']
@@ -91,6 +92,60 @@ class CadTests(unittest.TestCase):
         app.init()
         with app.connect() as c:
             self.assertGreaterEqual(c.execute('PRAGMA user_version').fetchone()[0], 7)
+
+    def test_released_mappings_keep_design_fields_locked(self):
+        mid = self.mapping(exclude_from_sim=True, datasheet='https://example.com/a.pdf')['id']
+        with app.connect() as c:
+            c.execute(
+                "INSERT INTO users(username,password_hash,role) VALUES ('drafter',?,'drafter')",
+                (self.user['password_hash'],),
+            )
+            drafter = dict(c.execute("SELECT * FROM users WHERE username='drafter'").fetchone())
+        self.act(action='lifecycle', id=self.part, lifecycle='active')
+        # Staff may change display and convenience fields; fields left out keep their values.
+        self.act(
+            action='cad_save',
+            part_id=self.part,
+            id=mid,
+            value='10k 1%',
+            datasheet='https://example.com/b.pdf',
+            exclude_from_sim=False,
+            is_default=True,
+        )
+        with app.connect() as c:
+            row = cad.mappings(c, self.part)[0]
+            self.assertEqual(
+                (row['value'], row['datasheet'], row['exclude_from_sim'], row['symbol']),
+                ('10k 1%', 'https://example.com/b.pdf', 0, 'Device:R'),
+            )
+            entry = c.execute(
+                "SELECT details FROM part_history WHERE part_id=? AND event='cad_changed' "
+                'ORDER BY id DESC',
+                (self.part,),
+            ).fetchone()
+            self.assertIn('exclude_from_sim', json.loads(entry['details'])['changes'])
+        for locked in (
+            dict(symbol='Device:R_Small'),
+            dict(footprint='Resistor_SMD:R_0402_1005Metric'),
+            dict(label='Renamed'),
+            dict(reference='RN'),
+        ):
+            with self.assertRaises(ValueError):
+                self.act(action='cad_save', part_id=self.part, id=mid, **locked)
+        # No new or removed mappings, and only staff may change released mappings.
+        with self.assertRaises(ValueError):
+            self.mapping(label='Alternative')
+        with self.assertRaises(ValueError):
+            self.act(action='cad_remove', part_id=self.part, id=mid)
+        with self.assertRaises((ValueError, PermissionError)):
+            self.act(user=drafter, action='cad_save', part_id=self.part, id=mid, value='x')
+        with self.assertRaises(PermissionError):
+            self.act(user=self.reader, action='cad_save', part_id=self.part, id=mid, value='x')
+        with app.connect() as c:
+            part = c.execute('SELECT * FROM parts WHERE id=?', (self.part,)).fetchone()
+            self.assertTrue(permissions.allowed(self.user, part)['cad_details'])
+            self.assertFalse(permissions.allowed(drafter, part)['cad_details'])
+            self.assertEqual(cad.mappings(c, self.part)[0]['value'], '10k 1%')
 
     def test_tokens_and_lifecycle_filtering(self):
         mid = self.mapping()['id']

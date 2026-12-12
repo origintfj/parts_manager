@@ -27,6 +27,13 @@
 - **Exclude from BOM** checkbox on parts, sent to KiCad as its *Exclude from bill of materials*
   attribute. Each prefix sets the default for its new parts, and BOM CSV imports skip these
   parts with a warning. Schema 11: existing parts and prefixes start included.
+- **Released CAD mappings: display settings stay editable.** On a released part, Editors and
+  Administrators can change a mapping's value, datasheet, *Exclude from simulation*, preferred
+  and enabled settings (web: **Edit** on the mapping; API: `cad_save` with the mapping `id`).
+  Its name, symbol, footprint and reference stay locked, and mappings can't be added or
+  removed, until a new revision. Changes are logged in the change history but can't be undone
+  from it once the part is released. New `allowed.cad_details` and
+  `permissions.change_released_cad_details`.
 - Fixed: a part that reused a deleted draft's id showed that draft's change history.
 - Every part returned by the API, and in the web app's state, includes `allowed`: what the
   current user may do with it. `can_change` now means "may edit the design now", so it is false
