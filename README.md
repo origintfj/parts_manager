@@ -97,8 +97,7 @@ Sign in as the administrator and work through the sidebar:
    | ---------------------------------------------- | -------------- | ------------------------- | ------------ | -------------------------- |
    | Edit specification, BOM, CAD mappings          | Yes            | Yes                       | No           | No (locked for everyone)   |
    | Add or remove suppliers                        | Yes            | Yes                       | No           | No                         |
-   | Add files                                      | Yes            | Yes                       | No           | Yes                        |
-   | Delete files                                   | Yes            | Yes                       | No           | No                         |
+   | Add or delete files                            | Yes            | Yes                       | No           | No (locked for everyone)   |
    | Delete the part                                | Yes            | No                        | No           | No (never, for anyone)     |
    | New revision, duplicate                        | Yes            | Yes                       | Yes          | Yes                        |
    | Adjust stock, release, obsolete, open to drafters | No          | No                        | No           | No                         |
@@ -147,9 +146,14 @@ notes and a minimum stock level. Categories, parameters and locations are free t
 Every part has a lifecycle:
 
 - **Draft** — new parts start here. The specification, BOM and CAD mappings can be edited.
-- **Active** — *Release as Active* locks the specification, BOM and CAD mappings. A part with a
-  BOM can only be released when every part in its BOM is Active.
+- **Active** — *Release as Active* locks the specification, BOM, CAD mappings and files. A part
+  with a BOM can only be released when every part in its BOM is Active.
 - **Obsolete** — kept with its stock and history, but cannot be added to new BOM lines.
+
+Each revision has its own lifecycle. Releasing `-01` does not change `-00`: both stay Active,
+and either can be used in BOMs, stocked and chosen in KiCad, until you mark the old one
+Obsolete. Assemblies that already use an obsolete revision keep it; a new revision of such an
+assembly copies the line but cannot be released until it uses an Active revision instead.
 
 Allowed changes are Draft → Active → Obsolete and Draft → Obsolete. Released and obsolete
 parts are never deleted.
@@ -162,7 +166,9 @@ next revision is `-02`. This matters because the draft may already have been pla
 design (for example through a KiCad token that includes drafts).
 
 To change a released part, open it and choose **New revision**: this creates the same number
-with the next revision (e.g. `-01`) in Draft, copying the specification, BOM and CAD mappings.
+with the next revision (e.g. `-01`) in Draft, copying the specification, BOM, CAD mappings
+and files (each file is copied, so the new revision can delete or replace it without
+affecting the released one).
 **Duplicate part** instead creates a *new* part number from the same specification (also
 copying BOM and CAD mappings, but not stock, suppliers, history or attachments).
 
@@ -177,8 +183,9 @@ In a part's details:
   latest 100 movements are shown.
 - **Suppliers** — any number of supplier entries with stock code, price, currency and link.
 - **Attachments** — upload files up to 20 MB (datasheets, drawings) and download them again.
-  Files can be added to released parts too, without a new revision. **✕** deletes a file; the
-  file is kept on disk, and an Administrator can restore it from **Deleted files**.
+  Files can be added and deleted only while a part is a draft; they are locked on release like
+  the specification. **✕** deletes a file; the file is kept on disk, and an Administrator can
+  restore it from **Deleted files** while the part is still a draft.
 - **Change history** — every change to the part: who, when, and old → new values. It covers
   the specification, lifecycle, BOM lines, CAD mappings, suppliers, files and the
   *open to drafters* setting. The history of a deleted draft is kept (see `GET /api/history` in
@@ -261,8 +268,8 @@ Agents use the same accounts and roles as people, through the HTTP API in [API.m
       sign in and create the token.
    3. Choose the **Role**. For an agent that proposes new parts for a person to review,
       choose **Drafter**: it can create parts and fill them in (suppliers, attachments, BOMs,
-      KiCad mappings), on its own drafts and on drafts you open to drafters; it can add
-      datasheets to released parts; it cannot adjust stock or release anything. An Editor or
+      KiCad mappings), on its own drafts and on drafts you open to drafters; it cannot adjust
+      stock or release anything. An Editor or
       Administrator reviews and releases its parts. Every change it makes appears in the part's
       change history under its username. Choose **Read
       only** for an agent that only looks things up, or **Editor** to let it change any part

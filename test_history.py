@@ -120,14 +120,42 @@ class HistoryTests(unittest.TestCase):
         )[1]['id']
         status, _ = self.call('POST', '/api/action', {'action': 'delete_attachment', 'id': file_id})
         self.assertEqual(status, 403)
-        self.act(self.admin, action='lifecycle', id=self.admin_part, lifecycle='active')
-        # Released parts: drafters may add files but not delete them.
+        self.act(self.admin, action='part', id=self.admin_part, agent_edit=True)
         self.assertEqual(
-            self.call('POST', f'/api/upload?part_id={self.admin_part}&name=b.pdf', raw=b'B')[0], 200
+            self.call('POST', '/api/action', {'action': 'delete_attachment', 'id': file_id})[0], 200
         )
-        status, _ = self.call('POST', '/api/action', {'action': 'delete_attachment', 'id': file_id})
-        self.assertEqual(status, 403)
-        self.act(self.admin, action='delete_attachment', id=file_id)
+
+    def test_files_are_locked_on_release(self):
+        admin = self.make_token(self.admin)
+        upload = f'/api/upload?part_id={self.admin_part}&name=%s.pdf'
+        kept = self.call('POST', upload % 'kept', raw=b'K', token=admin)[1]['id']
+        gone = self.call('POST', upload % 'gone', raw=b'G', token=admin)[1]['id']
+        self.call('POST', '/api/action', {'action': 'delete_attachment', 'id': gone}, admin)
+        self.act(self.admin, action='lifecycle', id=self.admin_part, lifecycle='active')
+        part = self.call('GET', f'/api/parts/{self.admin_part}', token=admin)[1]
+        for permission in ('attach', 'delete_attachments', 'restore_attachments'):
+            self.assertFalse(part['allowed'][permission], permission)
+        for token in (admin, None):
+            status, r = self.call('POST', upload % 'new', raw=b'N', token=token)
+            self.assertEqual(status, 400)
+            self.assertIn('Files on released parts are locked', r['error'])
+        for action, file_id in (('delete_attachment', kept), ('restore_attachment', gone)):
+            status, r = self.call('POST', '/api/action', {'action': action, 'id': file_id}, admin)
+            self.assertEqual(status, 400)
+            self.assertIn('Create a new revision', r['error'])
+        # A new revision starts with copies of the current files, which it can change.
+        rev = self.call('POST', '/api/action', {'action': 'revision', 'id': self.admin_part})[1]
+        self.assertNotIn('copy_files', rev)
+        files = rev['part']['attachments']
+        self.assertEqual([f['name'] for f in files], ['kept.pdf'])
+        self.assertNotEqual(files[0]['id'], kept)
+        self.assertEqual(self.call('GET', files[0]['download_url']), (200, b'K'))
+        self.call(
+            'POST', '/api/action', {'action': 'delete_attachment', 'id': files[0]['id']}, admin
+        )
+        self.call('POST', '/api/action', {'action': 'delete_part', 'id': rev['id']}, admin)
+        # Deleting the revision removes its copy, not the released part's file.
+        self.assertEqual(self.call('GET', f'/attachment/{kept}'), (200, b'K'))
 
     def test_delete_draft_reserves_its_number(self):
         self.act(self.admin, action='lifecycle', id=self.admin_part, lifecycle='active')

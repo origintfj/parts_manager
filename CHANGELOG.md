@@ -4,9 +4,8 @@
 
 - **Drafter rules revised.** A Drafter works on its own drafts and on drafts an Editor or
   Administrator opens to drafters (new *Allow drafters to edit this part while it is in Draft*
-  checkbox, `agent_edit`). It can add files to released and obsolete parts, and create new
-  revisions and duplicates of any part. It can no longer adjust stock, and changes suppliers
-  only on drafts it works on.
+  checkbox, `agent_edit`). It can create new revisions and duplicates of any part. It can no
+  longer adjust stock, and changes suppliers only on drafts it works on.
 - **Change history** for every part: who changed what and when, with old → new values, for the
   specification, lifecycle, BOM lines, CAD mappings, suppliers and files. Shown in the part
   details and available from `GET /api/history`; a deleted draft's history is kept.
@@ -15,11 +14,16 @@
 - **Delete drafts** that were never released (Editors and Administrators: any; Drafters: their
   own), unless used in a BOM or with stock history. The part number is never reused: the next
   revision skips it.
+- **Files are locked on release**, for every role, like the specification: attachments can be
+  added, deleted and restored only on drafts. A new revision now starts with copies of the
+  current files. (Drafters could previously add files to released parts.)
 - **Undo** a single change to a draft from its change history (web: **Undo** button; API: the
   `undo` action). It needs the same permission as making the change, is refused if a later
   change touched the same thing, and is itself logged (undo an undo to redo).
 - Log entries now record what undo needs (row ids and the full values of removed suppliers,
   CAD mappings and BOM lines cleared by a CSV import).
+- The lifecycle label in the parts catalogue is coloured: Active green, Draft yellow, Obsolete
+  grey.
 - Fixed: a part that reused a deleted draft's id showed that draft's change history.
 - Every part returned by the API, and in the web app's state, includes `allowed`: what the
   current user may do with it. `can_change` now means "may edit the design now", so it is false

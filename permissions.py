@@ -1,7 +1,7 @@
 """Who may do what to a part. Used both to enforce the rules and to report them.
 
-Lifecycle locks (released specifications, CAD mappings and BOMs) are separate and
-apply to every role; the action handlers enforce those with their own messages.
+Lifecycle locks (released specifications, CAD mappings, BOMs and files) are separate
+and apply to every role; the action handlers enforce those with their own messages.
 """
 
 STAFF = ('admin', 'editor')
@@ -14,9 +14,9 @@ PERMISSIONS = {
         'change_lifecycle': True,
         'adjust_stock': True,
         'change_suppliers': 'all',
-        'attach_files': 'all',
-        'delete_attachments': 'all',
-        'restore_attachments': True,
+        'attach_files': 'all_drafts',
+        'delete_attachments': 'all_drafts',
+        'restore_attachments': 'all_drafts',
         'delete_drafts': 'all',
         'open_drafts_to_drafters': True,
         'admin': True,
@@ -27,8 +27,8 @@ PERMISSIONS = {
         'change_lifecycle': True,
         'adjust_stock': True,
         'change_suppliers': 'all',
-        'attach_files': 'all',
-        'delete_attachments': 'all',
+        'attach_files': 'all_drafts',
+        'delete_attachments': 'all_drafts',
         'restore_attachments': False,
         'delete_drafts': 'all',
         'open_drafts_to_drafters': True,
@@ -40,7 +40,7 @@ PERMISSIONS = {
         'change_lifecycle': False,
         'adjust_stock': False,
         'change_suppliers': 'own_or_open_drafts',
-        'attach_files': 'released_parts_and_own_or_open_drafts',
+        'attach_files': 'own_or_open_drafts',
         'delete_attachments': 'own_or_open_drafts',
         'restore_attachments': False,
         'delete_drafts': 'own',
@@ -67,8 +67,8 @@ def allowed(user, part):
     """What `user` may do to `part` right now, as {permission: bool}.
 
     A drafter works on a draft it created, or a draft an editor or administrator
-    has opened to drafters (agent_edit). Everything else it may only read, copy
-    (new revision, duplicate) and, once released, attach files to.
+    has opened to drafters (agent_edit). Everything else it may only read and copy
+    (new revision, duplicate). Files, like the specification, are locked on release.
     """
     role = user['role']
     staff = role in STAFF
@@ -79,9 +79,9 @@ def allowed(user, part):
         'edit': draft and workable,
         'suppliers': workable,
         'stock': staff,
-        'attach': workable or (role == 'drafter' and not draft),
-        'delete_attachments': workable,
-        'restore_attachments': role == 'admin',
+        'attach': draft and workable,
+        'delete_attachments': draft and workable,
+        'restore_attachments': draft and role == 'admin',
         'lifecycle': staff,
         'share': staff and draft,
         'delete': draft and (staff or (role == 'drafter' and own)),
@@ -91,13 +91,13 @@ def allowed(user, part):
 
 # Permissions whose only lifecycle condition is "draft": when that is what fails,
 # the action handler reports the lock itself (for example "Create a new revision").
-HANDLER_LOCKS = ('edit', 'share', 'delete')
+HANDLER_LOCKS = ('edit', 'share', 'delete', 'attach', 'delete_attachments', 'restore_attachments')
 
 DENIED = {
     'edit': 'Drafters can only change their own drafts, or drafts opened to drafters.',
     'suppliers': 'Drafters can only change suppliers on their own drafts, or drafts opened to drafters.',
     'stock': 'Only editors and administrators can adjust stock.',
-    'attach': 'Drafters cannot attach files to another user’s draft unless it is opened to drafters.',
+    'attach': 'Drafters can only attach files to their own drafts, or drafts opened to drafters.',
     'delete_attachments': 'Drafters can only delete files from their own drafts, or drafts opened to drafters.',
     'restore_attachments': 'Only administrators can restore deleted files.',
     'lifecycle': 'Only editors and administrators can release or obsolete parts.',

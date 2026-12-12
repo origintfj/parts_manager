@@ -1,5 +1,6 @@
 """Part, stock, supplier and BOM-line actions, plus dispatch to the other modules."""
 
+import secrets
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
@@ -169,7 +170,17 @@ def revision(c, d, user):
     new_id = insert(c, 'parts', values)
     history.log(c, new_id, user, 'created', revision_of=old['ipn'])
     copy_design(c, old['id'], new_id, ipn)
-    return {'id': new_id}
+    # Files are locked on release, so a new revision starts with the old one's files.
+    # Each copy gets its own stored file (app.py writes it), so deleting one is safe.
+    copies = []
+    for f in c.execute(
+        'SELECT name,stored FROM attachments WHERE part_id=? AND deleted IS NULL ORDER BY id',
+        (old['id'],),
+    ).fetchall():
+        stored = secrets.token_hex(24)
+        insert(c, 'attachments', {'part_id': new_id, 'name': f['name'], 'stored': stored})
+        copies.append([f['stored'], stored])
+    return {'id': new_id, 'copy_files': copies}
 
 
 def adjust_stock(c, d, user):
@@ -342,10 +353,18 @@ def delete_part(c, d, user):
     return {'ok': True, 'deleted': part['ipn'], 'files': [f['stored'] for f in files]}
 
 
+FILES_LOCKED = 'Files on released parts are locked. Create a new revision to change them.'
+
+
 def attachment(c, d):
-    row = c.execute('SELECT * FROM attachments WHERE id=?', (integer(d['id'], 1),)).fetchone()
+    row = c.execute(
+        'SELECT a.*,p.lifecycle FROM attachments a JOIN parts p ON p.id=a.part_id WHERE a.id=?',
+        (integer(d['id'], 1),),
+    ).fetchone()
     if not row:
         raise ValueError('File not found.')
+    if row['lifecycle'] != 'draft':
+        raise ValueError(FILES_LOCKED)
     return row
 
 

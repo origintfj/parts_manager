@@ -239,6 +239,14 @@ tbody tr:last-child td {
   background: #e9f5ee;
   color: #266346;
 }
+.lifecycle-active {
+  background: #dcf3e4;
+  color: #1d6b3f;
+}
+.lifecycle-draft {
+  background: #fdf3c4;
+  color: #7a5d00;
+}
 .empty {
   padding: 65px 24px;
   text-align: center;

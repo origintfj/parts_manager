@@ -66,6 +66,58 @@ class LifecycleTest(unittest.TestCase):
             )
         app.init()  # migration is idempotent
 
+    def test_revisions_have_independent_lifecycles(self):
+        """Releasing a new revision leaves older ones usable until each is made obsolete."""
+
+        def lifecycle(part_id):
+            with app.connect() as c:
+                return c.execute('SELECT lifecycle FROM parts WHERE id=?', (part_id,)).fetchone()[0]
+
+        def kicad_ipns():
+            with app.connect() as c:
+                listed = app.cad.response(
+                    c, '/kicad-api/v1/parts/category/2.json', {'include_drafts': 0}
+                )
+            return [p['fields']['Internal Part Number']['value'] for p in listed[1]]
+
+        r0 = self.act(action='part', prefix_id=2, description='10k')['id']
+        self.act(action='cad_save', part_id=r0, label='Main', symbol='Device:R', reference='R')
+        self.act(action='lifecycle', id=r0, lifecycle='active')
+        r1 = self.act(action='revision', id=r0)['id']
+        self.assertEqual((lifecycle(r0), lifecycle(r1)), ('active', 'draft'))
+        self.act(action='lifecycle', id=r1, lifecycle='active')
+        self.assertEqual((lifecycle(r0), lifecycle(r1)), ('active', 'active'))
+        self.assertEqual(kicad_ipns(), ['RES-000000-00', 'RES-000000-01'])
+        # The older revision is still fully usable: new BOM lines, stock, release of assemblies.
+        board = self.act(action='part', prefix_id=1)['id']
+        bom = self.act(action='assembly_bom', id=board)['id']
+        self.act(action='line', bom_id=bom, part_id=r0, quantity=2)
+        self.act(action='stock', part_id=r0, location='Shelf', delta=10, reason='Delivery')
+        self.act(action='lifecycle', id=board, lifecycle='active')
+        # Obsoleting it affects only that revision.
+        self.act(action='lifecycle', id=r0, lifecycle='obsolete')
+        self.assertEqual((lifecycle(r0), lifecycle(r1)), ('obsolete', 'active'))
+        self.assertEqual(lifecycle(board), 'active')  # Existing assemblies keep their BOM.
+        self.assertEqual(kicad_ipns(), ['RES-000000-01'])
+        other = self.act(action='part', prefix_id=1)['id']
+        other_bom = self.act(action='assembly_bom', id=other)['id']
+        with self.assertRaisesRegex(ValueError, 'Obsolete parts cannot be added'):
+            self.act(action='line', bom_id=other_bom, part_id=r0, quantity=1)
+        # A new revision of the assembly copies the obsolete line, but cannot be released
+        # until it uses the current revision instead.
+        board2 = self.act(action='revision', id=board)['id']
+        bom2 = self.act(action='assembly_bom', id=board2)['id']
+        with self.assertRaisesRegex(ValueError, 'all direct BOM parts to be active'):
+            self.act(action='lifecycle', id=board2, lifecycle='active')
+        with app.connect() as c:
+            line = c.execute('SELECT id FROM lines WHERE bom_id=?', (bom2,)).fetchone()[0]
+        self.act(action='remove_line', id=line)
+        self.act(action='line', bom_id=bom2, part_id=r1, quantity=2)
+        self.act(action='lifecycle', id=board2, lifecycle='active')
+        self.assertEqual((lifecycle(board), lifecycle(board2)), ('active', 'active'))
+        # Remaining stock of the obsolete revision can still be used up.
+        self.act(action='stock', part_id=r0, location='Shelf', delta=-10, reason='Used')
+
     def test_cycle_and_legacy_assignment(self):
         a = self.act(action='part', prefix_id=1, part_type='assembly')['id']
         b = self.act(action='part', prefix_id=1, part_type='assembly')['id']

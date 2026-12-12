@@ -43,9 +43,10 @@ also need `Content-Type: application/json`. No cookies or other headers are need
 - **Revision** — each revision of a part number is a separate part with its own id,
   specification, BOM and CAD mappings.
 - **Lifecycle** — `draft` → `active` (released) → `obsolete`, or `draft` → `obsolete`.
-  Only drafts can be edited: specification, BOM and CAD mappings are locked on release. To
-  change a released part, create a new revision. Stock, suppliers and attachments can be
-  changed in any state.
+  Only drafts can be edited: specification, BOM, CAD mappings and attachments are locked on
+  release. To change a released part, create a new revision. Stock and suppliers can be
+  changed in any state. Each revision has its own lifecycle: releasing a new revision leaves
+  older ones active (usable in BOMs, stock and KiCad) until each is made obsolete.
 - **BOM** — any draft part can have one BOM. Each line points to an exact part revision with a
   quantity and reference designators. Nested BOMs are allowed; cycles are rejected. A part
   with a BOM can only be released when every part in its BOM is active.
@@ -65,9 +66,8 @@ the token stops it immediately.
 Every user can see every part, including drafts. A Drafter **works on** a draft it created,
 or a draft an Editor or Administrator has opened to drafters (`agent_edit: 1`). On those it
 may edit the specification, BOM and CAD mappings, add and remove suppliers, add and delete
-files; it may delete only drafts it created. On any released or obsolete part it may add files
-(e.g. datasheets) but change nothing else. It may create a new revision or a duplicate of any
-part; the new part is its own draft. It never adjusts stock, releases, obsoletes or opens
+files; it may delete only drafts it created. Released and obsolete parts it may only read.
+It may create a new revision or a duplicate of any part; the new part is its own draft. It never adjusts stock, releases, obsoletes or opens
 drafts to drafters. Only Administrators restore deleted files.
 
 Every part in a response tells you what *you* may do with it:
@@ -212,7 +212,7 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 | `part`      | **Create:** `prefix_id` (required), `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum` (whole number ≥ 0), optional `supplier` + `sku` to add a first supplier entry | Starts in Draft at revision 00. Returns `id` and `part` (with its new `ipn`). |
 | `part`      | **Edit:** `id` plus any of the fields above except `prefix_id`        | Draft only. |
 | `part`      | `agent_edit`: `1` or `0`, on create or edit                           | Opens the draft to drafters (or closes it). Editors and administrators only. |
-| `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM and CAD mappings (not stock, suppliers or files). |
+| `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM, CAD mappings and files (not stock or suppliers). Older revisions keep their own lifecycle. |
 | `duplicate` | `source_id`, optional `prefix_id` and any specification field to override | New part number at revision 00, copying specification, BOM and CAD mappings. |
 | `lifecycle` | `id`, `lifecycle`: `active` or `obsolete`                             | Editors and administrators only. |
 | `delete_part` | `id` of a draft                                                     | Deletes the draft with its BOM, CAD mappings, suppliers and files. Refused if it is used in any BOM or has stock or stock history. Its part number is never reused. Returns `{"ok": true, "deleted": "RES-000012-01"}` (no `part`). |
@@ -250,8 +250,8 @@ curl -s -X POST -H "Authorization: Bearer $PARTS_TOKEN" --data-binary @datasheet
 ```
 
 `part_id` may be a part number or id; `name` is the file name shown to users. Returns the
-attachment `id` and the updated `part`. Files can be added to released parts without a new
-revision.
+attachment `id` and the updated `part`. Draft parts only: files are locked on release (create
+a new revision, which starts with copies of the current files).
 
 | Action               | Fields | Notes |
 | -------------------- | ------ | ----- |
@@ -310,8 +310,7 @@ fails and you preview again.
 3. Check it with `GET /api/structure?id=BOARD_ID&build=1`.
 
 **Change a released part**: `{"action": "revision", "id": ID}` creates a draft revision you
-can edit; this works for any part. Files are the exception: add a datasheet to a released
-part directly with `POST /api/upload`.
+can edit; this works for any part. It starts with copies of the part's files.
 
 **Clean up a mistake**: delete a wrong file with `delete_attachment`. Delete a draft you
 created by mistake with `delete_part`. Both are recorded in the change history. To reverse

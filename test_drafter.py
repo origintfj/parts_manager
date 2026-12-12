@@ -195,9 +195,11 @@ class DrafterTests(unittest.TestCase):
 
         self.assertEqual(post(f'/api/upload?part_id={self.own}&name=a.pdf', b'x', 'x/y')[0], 200)
         self.assertEqual(post(f'/api/upload?part_id={self.other}&name=a.pdf', b'x', 'x/y')[0], 403)
-        # Released parts accept datasheets from any drafter.
+        # Files are locked on release, for every role.
         self.act(self.admin, action='lifecycle', id=self.other, lifecycle='active')
-        self.assertEqual(post(f'/api/upload?part_id={self.other}&name=b.pdf', b'x', 'x/y')[0], 200)
+        status, r = post(f'/api/upload?part_id={self.other}&name=b.pdf', b'x', 'x/y')
+        self.assertEqual(status, 400)
+        self.assertIn('Files on released parts are locked', r['error'])
         status, body = post(
             '/api/action',
             json.dumps({'action': 'lifecycle', 'id': self.own, 'lifecycle': 'active'}),

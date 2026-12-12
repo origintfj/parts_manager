@@ -10,6 +10,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,7 +26,7 @@ import permissions
 import sessions
 import structure
 import undo
-from parts import affected_part, mutate
+from parts import FILES_LOCKED, affected_part, mutate
 
 DATA = Path(os.environ.get('DATA_DIR', './data'))
 STATIC = Path(__file__).parent / 'static'
@@ -411,6 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin and urlparse(origin).netloc != self.headers.get('Host'):
                 return self.send_error_json(403, 'Cross-origin request rejected.')
         self.stored = None  # File written by this request, removed if it fails.
+        self.copied = []  # Files copied by this request, removed if it fails.
         self.unused_files = []  # Attachment files to remove once the change is committed.
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -434,6 +436,7 @@ class Handler(BaseHTTPRequestHandler):
                 with connect() as c:
                     prune_branding(c)
         except PermissionError as e:
+            self.discard_stored()
             self.send_error_json(403, str(e))
         except sqlite3.IntegrityError:
             self.discard_stored()
@@ -451,8 +454,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_json(500, 'Unable to save. Check free disk space and server logs.')
 
     def discard_stored(self):
-        if self.stored:
-            self.stored.unlink(missing_ok=True)
+        for path in [self.stored, *self.copied]:
+            if path:
+                path.unlink(missing_ok=True)
+
+    def copy_file(self, c, source, copy):
+        """Copy an attachment's stored file before the change that refers to it is committed."""
+        folder = DATA / 'attachments'
+        self.copied.append(folder / copy)
+        try:
+            shutil.copyfile(folder / source, folder / copy)
+        except FileNotFoundError:
+            # Already missing from the data folder: leave it off the new revision.
+            c.execute('DELETE FROM attachments WHERE stored=?', (copy,))
 
     def json_body(self, body, require_json_type=True):
         if require_json_type and self.headers.get_content_type() != 'application/json':
@@ -520,6 +534,8 @@ class Handler(BaseHTTPRequestHandler):
         if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
             raise ValueError('Part not found.')
         permissions.require(c, self.user, part, 'attach')
+        if c.execute('SELECT lifecycle FROM parts WHERE id=?', (part,)).fetchone()[0] != 'draft':
+            raise ValueError(FILES_LOCKED)
         self.stored = DATA / 'attachments' / secrets.token_hex(24)
         self.stored.write_bytes(body)
         attachment_id = c.execute(
@@ -545,6 +561,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.action == 'delete_part':
             self.unused_files = result.pop('files')
             return result
+        for source, copy in result.pop('copy_files', []):
+            self.copy_file(c, source, copy)
         # Return the part as it is now, so callers need not fetch it again.
         part_id = affected_part(c, d, result) or before
         if part_id:
