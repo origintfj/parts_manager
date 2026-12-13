@@ -57,7 +57,7 @@ def mark(user, part, entries):
         e['undone_by'] = undone.get(e['id'])
         e['can_undo'] = bool(
             part
-            and part['lifecycle'] == 'draft'
+            and permissions.unlocked(user, part)
             and undoable(e['event'], e['details'])
             and allowed.get(needed)
             and e['id'] not in undone
@@ -172,7 +172,7 @@ def undo(c, d, user, mutate):
     part = c.execute('SELECT * FROM parts WHERE id=?', (entry['part_id'],)).fetchone()
     if not part or part['ipn'] != entry['ipn']:
         raise ValueError('This part has been deleted.')
-    if part['lifecycle'] != 'draft':
+    if not permissions.unlocked(user, part):
         raise ValueError('Changes can only be undone while the part is a draft.')
     details = json.loads(entry['details'])
     if not undoable(entry['event'], details):

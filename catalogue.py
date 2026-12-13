@@ -149,7 +149,7 @@ def detail(c, user, part_id):
             part_id,
         )
     ]
-    if user['role'] == 'admin':
+    if permissions.is_admin(user):
         part['deleted_attachments'] = deleted_attachments(c, part_id)
     bom = c.execute('SELECT id FROM boms WHERE assembly_id=?', (part_id,)).fetchone()
     part['bom'] = (

@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+import permissions
+
 
 def migrate(c):
     if c.execute('PRAGMA user_version').fetchone()[0] >= 4:
@@ -31,7 +33,7 @@ def settings(c):
 
 
 def configure(c, d, user):
-    if user['role'] != 'admin':
+    if not permissions.is_admin(user):
         raise PermissionError('Administrator access required.')
     name = str(d.get('company_name', '')).strip()
     if len(name) > 120:

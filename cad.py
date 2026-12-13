@@ -149,7 +149,7 @@ def action(c, d, user):
     if user['role'] == 'viewer':
         raise PermissionError('Read-only account.')
     part = lifecycle.part(c, int(d['part_id']))
-    released = part['lifecycle'] != 'draft'
+    released = not permissions.unlocked(user, part)
     if released and not (
         action == 'cad_save' and d.get('id') and permissions.allowed(user, part)['cad_details']
     ):

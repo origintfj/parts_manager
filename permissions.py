@@ -1,16 +1,35 @@
 """Who may do what to a part. Used both to enforce the rules and to report them.
 
 Lifecycle locks (released specifications, CAD mappings, BOMs and files) are separate
-and apply to every role; the action handlers enforce those with their own messages.
+and apply to every role except super administrators; the action handlers enforce
+those with their own messages (see unlocked()).
 """
 
-STAFF = ('admin', 'editor')
+SUPER = 'superadmin'
+ADMINS = (SUPER, 'admin')
+STAFF = (*ADMINS, 'editor')
 
 # What each role may do, for /api/me. Mirrors allowed() below.
 PERMISSIONS = {
+    'superadmin': {
+        'create_parts': True,
+        'change_parts': 'all',
+        'change_released_parts': True,
+        'change_released_cad_details': True,
+        'change_lifecycle': True,
+        'adjust_stock': True,
+        'change_suppliers': 'all',
+        'attach_files': 'all',
+        'delete_attachments': 'all',
+        'restore_attachments': 'all',
+        'delete_drafts': 'all',
+        'open_drafts_to_drafters': True,
+        'admin': True,
+    },
     'admin': {
         'create_parts': True,
         'change_parts': 'all',
+        'change_released_parts': False,
         'change_released_cad_details': True,
         'change_lifecycle': True,
         'adjust_stock': True,
@@ -25,6 +44,7 @@ PERMISSIONS = {
     'editor': {
         'create_parts': True,
         'change_parts': 'all',
+        'change_released_parts': False,
         'change_released_cad_details': True,
         'change_lifecycle': True,
         'adjust_stock': True,
@@ -39,6 +59,7 @@ PERMISSIONS = {
     'drafter': {
         'create_parts': True,
         'change_parts': 'own_or_open_drafts',
+        'change_released_parts': False,
         'change_released_cad_details': False,
         'change_lifecycle': False,
         'adjust_stock': False,
@@ -53,6 +74,7 @@ PERMISSIONS = {
     'viewer': {
         'create_parts': False,
         'change_parts': 'none',
+        'change_released_parts': False,
         'change_released_cad_details': False,
         'change_lifecycle': False,
         'adjust_stock': False,
@@ -67,16 +89,28 @@ PERMISSIONS = {
 }
 
 
+def is_admin(user):
+    return bool(user) and user['role'] in ADMINS
+
+
+def unlocked(user, part):
+    """True if `part` may be changed as if it were a draft: it is one, or `user` is a
+    super administrator, who may change parts in any lifecycle state. Their changes
+    are logged like any other."""
+    return part['lifecycle'] == 'draft' or bool(user and user['role'] == SUPER)
+
+
 def allowed(user, part):
     """What `user` may do to `part` right now, as {permission: bool}.
 
     A drafter works on a draft it created, or a draft an editor or administrator
     has opened to drafters (agent_edit). Everything else it may only read and copy
     (new revision, duplicate). Files, like the specification, are locked on release.
+    A super administrator may do everything, whatever the lifecycle state.
     """
     role = user['role']
     staff = role in STAFF
-    draft = part['lifecycle'] == 'draft'
+    draft = unlocked(user, part)
     own = part['created_by'] == user['id']
     workable = staff or (role == 'drafter' and draft and (own or bool(part['agent_edit'])))
     return {
@@ -88,7 +122,7 @@ def allowed(user, part):
         'stock': staff,
         'attach': draft and workable,
         'delete_attachments': draft and workable,
-        'restore_attachments': draft and role == 'admin',
+        'restore_attachments': draft and role in ADMINS,
         'lifecycle': staff,
         'share': staff and draft,
         'delete': draft and (staff or (role == 'drafter' and own)),
@@ -129,6 +163,6 @@ def require(c, user, part_id, permission):
         return  # The handler reports "Part not found".
     if allowed(user, part)[permission]:
         return
-    if permission in HANDLER_LOCKS and part['lifecycle'] != 'draft':
+    if permission in HANDLER_LOCKS and not unlocked(user, part):
         return
     raise PermissionError(DENIED[permission])

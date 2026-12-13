@@ -108,7 +108,7 @@ def save_part(c, d, user, origin=None):
     current = None
     if d.get('id'):
         current = lifecycle.part(c, d['id'])
-        if current['lifecycle'] != 'draft':
+        if not permissions.unlocked(user, current):
             raise ValueError(
                 'Released or obsolete specifications are locked. Create a new revision.'
             )
@@ -288,7 +288,7 @@ def legacy_bom(c, d, user):
 
 def save_line(c, d, user):
     begin(c)
-    parent = lifecycle.owner(c, d['bom_id'])
+    parent = lifecycle.owner(c, d['bom_id'], user)
     child = lifecycle.part(c, d['part_id'])
     existing = c.execute(
         'SELECT 1 FROM lines WHERE bom_id=? AND part_id=?', (d['bom_id'], child['id'])
@@ -325,7 +325,7 @@ def remove_line(c, d, user):
     ).fetchone()
     if not line:
         raise ValueError('BOM line not found.')
-    parent = lifecycle.owner(c, line['bom_id'])
+    parent = lifecycle.owner(c, line['bom_id'], user)
     c.execute('DELETE FROM lines WHERE id=?', (line_id,))
     history.log(
         c,
@@ -340,10 +340,11 @@ def remove_line(c, d, user):
 
 
 def delete_part(c, d, user):
-    """Delete a draft that was never released. Its part number is never reused."""
+    """Delete a draft (or, for a super administrator, any part) that is not used in a BOM
+    and has no stock records. Its part number is never reused."""
     begin(c)
     part = lifecycle.part(c, integer(d['id'], 1))
-    if part['lifecycle'] != 'draft':
+    if not permissions.unlocked(user, part):
         raise ValueError('Only drafts can be deleted. Mark released parts obsolete instead.')
     used = [
         r[0]
@@ -355,13 +356,13 @@ def delete_part(c, d, user):
     ]
     if used:
         raise ValueError(
-            'This draft is used in: ' + ', '.join(used) + '. Remove it from those BOMs first.'
+            f'{part["ipn"]} is used in: ' + ', '.join(used) + '. Remove it from those BOMs first.'
         )
     if c.execute(
         'SELECT 1 FROM stock WHERE part_id=?1 UNION SELECT 1 FROM movements WHERE part_id=?1',
         (part['id'],),
     ).fetchone():
-        raise ValueError('This draft has stock records, so it cannot be deleted.')
+        raise ValueError(f'{part["ipn"]} has stock records, so it cannot be deleted.')
     files = c.execute(
         'SELECT name,stored FROM attachments WHERE part_id=?', (part['id'],)
     ).fetchall()
@@ -384,14 +385,14 @@ def delete_part(c, d, user):
 FILES_LOCKED = 'Files on released parts are locked. Create a new revision to change them.'
 
 
-def attachment(c, d):
+def attachment(c, d, user):
     row = c.execute(
         'SELECT a.*,p.lifecycle FROM attachments a JOIN parts p ON p.id=a.part_id WHERE a.id=?',
         (integer(d['id'], 1),),
     ).fetchone()
     if not row:
         raise ValueError('File not found.')
-    if row['lifecycle'] != 'draft':
+    if not permissions.unlocked(user, row):
         raise ValueError(FILES_LOCKED)
     return row
 
@@ -399,7 +400,7 @@ def attachment(c, d):
 def delete_attachment(c, d, user):
     """Hide a file from its part. The file stays on disk so an administrator can restore it."""
     begin(c)
-    row = attachment(c, d)
+    row = attachment(c, d, user)
     if row['deleted']:
         raise ValueError('This file is already deleted.')
     c.execute(
@@ -413,7 +414,7 @@ def delete_attachment(c, d, user):
 
 def restore_attachment(c, d, user):
     begin(c)
-    row = attachment(c, d)
+    row = attachment(c, d, user)
     if not row['deleted']:
         raise ValueError('This file is not deleted.')
     c.execute('UPDATE attachments SET deleted=NULL,deleted_by=NULL WHERE id=?', (row['id'],))

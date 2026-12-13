@@ -12,6 +12,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -118,7 +119,7 @@ def init():
     PRAGMA user_version records the schema version: 2 accounts/numbering, 3 lifecycle,
     4 settings, 5 unified parts, 7 CAD mappings and KiCad tokens, 8 drafter role,
     9 personal API tokens, 10 change log, deleting drafts and files, drafts open to drafters,
-    11 exclude from BOM.
+    11 exclude from BOM, 12 super administrator role.
     """
     accounts.password_policy()  # Fail clearly on invalid installation policy.
     DATA.mkdir(parents=True, exist_ok=True)
@@ -137,6 +138,7 @@ def init():
         cad.migrate_scopes(c)
         history.migrate(c)
         parts.migrate(c)
+        accounts.migrate_superadmin(c)
 
 
 def rows(c, sql, args=()):
@@ -294,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(catalogue.detail(c, self.user, catalogue.find(c, key)))
 
     def get_state(self, c, qs, path):
-        is_admin = self.user['role'] == 'admin'
+        is_admin = permissions.is_admin(self.user)
         users = 'SELECT id,username,role,active FROM users ORDER BY username'
         parts = rows(
             c,
@@ -327,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             'SELECT id,part_id,name FROM attachments WHERE part_id=? AND deleted IS NULL',
             (part_id,),
         )
-        if self.user['role'] == 'admin':
+        if permissions.is_admin(self.user):
             result['deleted_attachments'] = catalogue.deleted_attachments(c, part_id)
         part = c.execute('SELECT * FROM parts WHERE id=?', (part_id,)).fetchone()
         result['history'] = undo.mark(
@@ -348,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
         attachment_id = int(path.split('/')[-1])
         row = c.execute('SELECT * FROM attachments WHERE id=?', (attachment_id,)).fetchone()
         # Deleted files stay downloadable for administrators, who can restore them.
-        if not row or (row['deleted'] and self.user['role'] != 'admin'):
+        if not row or (row['deleted'] and not permissions.is_admin(self.user)):
             return self.send(404, 'Not found', TEXT)
         disposition = "attachment; filename*=UTF-8''" + quote(row['name'], safe='')
         self.send_file(
@@ -511,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
         return csv_imports.run(c, self.json_body(body, require_json_type=False), self.user, mutate)
 
     def post_logo(self, c, body, qs):
-        if self.user['role'] != 'admin':
+        if not permissions.is_admin(self.user):
             raise PermissionError('Administrator access required.')
         mime = structure.logo_mime(body)
         folder = DATA / 'branding'
@@ -537,7 +539,9 @@ class Handler(BaseHTTPRequestHandler):
         if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
             raise ValueError('Part not found.')
         permissions.require(c, self.user, part, 'attach')
-        if c.execute('SELECT lifecycle FROM parts WHERE id=?', (part,)).fetchone()[0] != 'draft':
+        if not permissions.unlocked(
+            self.user, c.execute('SELECT lifecycle FROM parts WHERE id=?', (part,)).fetchone()
+        ):
             raise ValueError(FILES_LOCKED)
         self.stored = DATA / 'attachments' / secrets.token_hex(24)
         self.stored.write_bytes(body)
@@ -586,6 +590,12 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     init()
+    if sys.argv[1:2] == ['make-superadmin'] and len(sys.argv) == 3:
+        # docker compose exec parts-manager python3 app.py make-superadmin <username>
+        with connect() as c:
+            accounts.make_superadmin(c, sys.argv[2])
+        print(f'{sys.argv[2]} is now a super administrator.')
+        sys.exit()
     server = ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '8080'))), Handler)
     print(f'Parts Manager listening on port {server.server_port}', flush=True)
     print(f'Data folder: {DATA.resolve()}', flush=True)

@@ -1,6 +1,7 @@
 """Revision lifecycle and assembly-owned BOMs. Numbers are never recycled."""
 
 import history
+import permissions
 
 
 def migrate(c):
@@ -60,12 +61,12 @@ def part(c, id):
     return row
 
 
-def owner(c, id):
+def owner(c, id, user=None):
     b = c.execute('SELECT * FROM boms WHERE id=?', (int(id),)).fetchone()
     if not b or b['assembly_id'] is None:
         raise ValueError('Assign this legacy BOM to an assembly before editing it.')
     p = part(c, b['assembly_id'])
-    if p['lifecycle'] != 'draft':
+    if not permissions.unlocked(user, p):
         raise ValueError('Only draft assembly BOMs can be edited. Create a new revision.')
     return p
 
@@ -93,6 +94,9 @@ def action(c, d, user):
         p = part(c, d['id'])
         target = d.get('lifecycle')
         allowed = {'draft': ('active', 'obsolete'), 'active': ('obsolete',), 'obsolete': ()}
+        if user and user['role'] == permissions.SUPER:
+            # Super administrators may also move a part back, e.g. to Draft to rework it.
+            allowed = {s: tuple(x for x in allowed if x != s) for s in allowed}
         if target not in allowed[p['lifecycle']]:
             raise ValueError(
                 'Allowed transitions are Draft → Active → Obsolete, or Draft → Obsolete. Create a revision to resume an obsolete part.'
@@ -116,7 +120,7 @@ def action(c, d, user):
         return {'ok': True}
     if a == 'assembly_bom':
         p = part(c, d['id'])
-        if p['lifecycle'] != 'draft':
+        if not permissions.unlocked(user, p):
             raise ValueError('Create a draft revision to create or assign a BOM.')
         existing = c.execute('SELECT id FROM boms WHERE assembly_id=?', (p['id'],)).fetchone()
         if existing:

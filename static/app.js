@@ -22,7 +22,9 @@ let state = { parts: [], boms: [], prefixes: [], users: [], me: {} },
 // What the signed-in user may do to a part, as worked out by the server
 // (permissions.py) and sent with every part. Used only to hide controls that would fail.
 const can = (p, what) => !!p?.allowed?.[what];
-const isStaff = () => state.me.role === 'admin' || state.me.role === 'editor';
+const isSuper = () => state.me.role === 'superadmin';
+const isAdmin = () => isSuper() || state.me.role === 'admin';
+const isStaff = () => isAdmin() || state.me.role === 'editor';
 // One line describing a change-log entry (see history.py for the events).
 function describeChange(e) {
   const d = e.details,
@@ -132,8 +134,8 @@ function baseRender() {
     '<option value="">All categories</option>' +
     cats.map((c) => `<option ${cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
   $('#signed-in-user').textContent = state.me.username + ' · ' + state.me.role;
-  $('#nav-users').hidden = state.me.role !== 'admin';
-  $('#nav-prefixes').hidden = state.me.role !== 'admin';
+  $('#nav-users').hidden = !isAdmin();
+  $('#nav-prefixes').hidden = !isAdmin();
   $('#section-label').textContent = view === 'parts' ? 'PARTS' : 'PROJECTS';
   $('#title').textContent = view === 'parts' ? 'Parts catalogue' : 'Project BOMs';
   $('#create').textContent = view === 'parts' ? '+ Add part' : '+ New BOM';
@@ -435,6 +437,10 @@ function editUser(id) {
       'Role',
       'role',
       [
+        // Only super administrators can grant the role.
+        ...(isSuper() || u.role === 'superadmin'
+          ? [['superadmin', 'Super administrator (can change released parts)']]
+          : []),
         ['admin', 'Administrator'],
         ['editor', 'Editor'],
         ['drafter', 'Drafter (own draft parts only)'],
@@ -576,9 +582,9 @@ async function lifecycleShowPart(id) {
   const p = state.parts.find((x) => x.id === Number(id));
   if (!p) return;
   const writable = can(p, 'edit');
-  if (p.lifecycle !== 'draft') $('#edit-part').hidden = true;
+  if (!writable && p.lifecycle !== 'draft') $('#edit-part').hidden = true;
   const panel = document.createElement('section');
-  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}${p.lifecycle === 'draft' && p.agent_edit ? ' · <span class="badge">Open to drafters</span>' : ''}</p>` : ''}${(can(p, 'lifecycle') && p.lifecycle !== 'obsolete') || can(p, 'delete') ? `<div class="actions">${can(p, 'lifecycle') && p.lifecycle === 'draft' ? '<button id="release-part" class="primary">Release as Active</button>' : ''}${can(p, 'lifecycle') && p.lifecycle !== 'obsolete' ? '<button id="obsolete-part">Mark Obsolete</button>' : ''}${can(p, 'delete') ? '<button id="delete-part" class="danger">Delete draft</button>' : ''}</div>` : ''}<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused, even when a draft is deleted.</p>${p.lifecycle !== 'draft' && can(p, 'cad_details') ? `<p class="callout">You can still change each CAD mapping’s value, datasheet, simulation, preferred and enabled settings on this ${esc(p.lifecycle)} part.<br><button type="button" id="goto-cad">Edit CAD mapping settings</button></p>` : ''}`;
+  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}${p.lifecycle === 'draft' && p.agent_edit ? ' · <span class="badge">Open to drafters</span>' : ''}</p>` : ''}${(can(p, 'lifecycle') && p.lifecycle !== 'obsolete') || can(p, 'delete') || isSuper() ? `<div class="actions">${can(p, 'lifecycle') && p.lifecycle !== 'active' && (p.lifecycle === 'draft' || isSuper()) ? `<button id="release-part" class="primary">${p.lifecycle === 'draft' ? 'Release as Active' : 'Make Active again'}</button>` : ''}${can(p, 'lifecycle') && p.lifecycle !== 'obsolete' ? '<button id="obsolete-part">Mark Obsolete</button>' : ''}${isSuper() && p.lifecycle !== 'draft' ? '<button id="draft-part">Move back to Draft</button>' : ''}${can(p, 'delete') ? `<button id="delete-part" class="danger">Delete ${p.lifecycle === 'draft' ? 'draft' : 'part'}</button>` : ''}</div>` : ''}${isSuper() && p.lifecycle !== 'draft' ? `<p class="callout">As a super administrator you can change everything on this ${esc(p.lifecycle)} part. Every change is recorded in its change history.</p>` : ''}${isSuper() ? '' : '<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused, even when a draft is deleted.</p>'}${p.lifecycle !== 'draft' && !writable && can(p, 'cad_details') ? `<p class="callout">You can still change each CAD mapping’s value, datasheet, simulation, preferred and enabled settings on this ${esc(p.lifecycle)} part.<br><button type="button" id="goto-cad">Edit CAD mapping settings</button></p>` : ''}`;
   $('#dialog-body').prepend(panel);
   if ($('#goto-cad'))
     $('#goto-cad').onclick = () => $('#cad-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -588,7 +594,9 @@ async function lifecycleShowPart(id) {
         !confirm(
           target === 'active'
             ? 'Release this revision? Its specification, BOM and CAD mappings will be locked.'
-            : 'Mark this revision obsolete? Its number, stock and references remain retained.'
+            : target === 'draft'
+              ? 'Move this revision back to Draft? Anyone who may edit drafts can then change it, and KiCad stops offering it unless a token includes drafts.'
+              : 'Mark this revision obsolete? Its number, stock and references remain retained.'
         )
       )
         return;
@@ -598,12 +606,13 @@ async function lifecycleShowPart(id) {
     });
   if ($('#release-part')) $('#release-part').onclick = () => transition('active');
   if ($('#obsolete-part')) $('#obsolete-part').onclick = () => transition('obsolete');
+  if ($('#draft-part')) $('#draft-part').onclick = () => transition('draft');
   if ($('#delete-part'))
     $('#delete-part').onclick = () =>
       guard(async () => {
         if (
           !confirm(
-            `Delete draft ${p.ipn}? Its BOM, CAD mappings, suppliers and files are deleted with it. This cannot be undone, and ${p.ipn} will never be used again.`
+            `Delete ${p.ipn}? Its BOM, CAD mappings, suppliers and files are deleted with it. This cannot be undone, and ${p.ipn} will never be used again.`
           )
         )
           return;
@@ -616,7 +625,7 @@ async function lifecycleShowPart(id) {
     const b = state.boms.find((x) => x.assembly_id === p.id),
       legacy = state.boms.filter((x) => !x.assembly_id);
     const section = document.createElement('section');
-    section.innerHTML = `<h3>BOM</h3>${b ? '<button id="open-assembly-bom" class="primary">Open BOM</button>' : writable && p.lifecycle === 'draft' ? `<button id="create-assembly-bom">Create BOM</button>${legacy.length ? `<label class="field">Or assign a legacy BOM<select id="legacy-choice">${legacy.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><button id="assign-legacy">Assign selected BOM</button>` : ''}` : '<p class="muted">No BOM. Create a draft revision to add one.</p>'}`;
+    section.innerHTML = `<h3>BOM</h3>${b ? '<button id="open-assembly-bom" class="primary">Open BOM</button>' : writable ? `<button id="create-assembly-bom">Create BOM</button>${legacy.length ? `<label class="field">Or assign a legacy BOM<select id="legacy-choice">${legacy.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><button id="assign-legacy">Assign selected BOM</button>` : ''}` : '<p class="muted">No BOM. Create a draft revision to add one.</p>'}`;
     panel.after(section);
     if (b) $('#open-assembly-bom').onclick = () => guard(() => showBom(b.id));
     const create = (legacy_id) =>
@@ -664,7 +673,7 @@ function applyBranding() {
   document.title = config.company_name ? name + ' · Parts Manager' : 'Parts Manager';
   $('.brand').innerHTML =
     `${config.logo_file ? `<img class="company-logo" src="/branding/logo?v=${encodeURIComponent(config.logo_file)}" alt="">` : '▦'}<span>${esc(name)}</span>`;
-  $('#nav-company').hidden = state.me.role !== 'admin';
+  $('#nav-company').hidden = !isAdmin();
 }
 function editPart(id) {
   baseEditPart(id);

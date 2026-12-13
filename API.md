@@ -60,6 +60,7 @@ the token stops it immediately.
 
 | Role          | Read | Create parts | Change drafts | Stock | Release / obsolete | Users, prefixes, settings |
 | ------------- | ---- | ------------ | ------------- | ----- | ------------------ | ------------------------- |
+| Super administrator | all | yes        | all, and released and obsolete parts | yes | yes, in any direction | yes |
 | Administrator | all  | yes          | all           | yes   | yes                | yes                       |
 | Editor        | all  | yes          | all           | yes   | yes                | no                        |
 | Drafter       | all  | yes (draft)  | own, and drafts opened to drafters | no | no      | no                        |
@@ -72,10 +73,15 @@ files; it may delete only drafts it created. Released and obsolete parts it may 
 It may create a new revision or a duplicate of any part; the new part is its own draft. It never adjusts stock, releases, obsoletes or opens
 drafts to drafters. Only Administrators restore deleted files.
 
+A Super administrator (`permissions.change_released_parts: true` in `/api/me`) may make every
+change on Active and Obsolete parts that others may make only on drafts, including `undo`
+and `delete_part`, and may set `lifecycle` to any other state, including `draft`. Its
+changes are logged in the change history as usual.
+
 Every part in a response tells you what *you* may do with it:
 
 - `can_change` — you may edit its design (specification, BOM, CAD mappings) now. False for
-  released parts, for everyone.
+  released parts, for everyone except super administrators.
 - `allowed` — the full answer: `{"edit", "cad_details", "suppliers", "stock", "attach",
   "delete_attachments", "restore_attachments", "lifecycle", "share", "delete", "revise"}`,
   each `true` or `false`. `share` is changing `agent_edit`; `revise` is creating a new

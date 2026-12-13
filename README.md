@@ -81,12 +81,27 @@ Sign in as the administrator and work through the sidebar:
 
    | Role          | Can do                                                                  |
    | ------------- | ----------------------------------------------------------------------- |
+   | Super administrator | Everything an Administrator can, plus change parts in **any** lifecycle state (see below) |
    | Administrator | Everything, including users, prefixes and company settings              |
    | Editor        | Create and edit any part, stock, suppliers, BOMs, CAD data and CSV imports; release and obsolete parts; delete drafts and files |
    | Drafter       | Create parts (always Draft), CSV import, and fill in drafts it may work on (see below). New revision and duplicate of any part. Cannot adjust stock, release or obsolete anything. |
    | Read only     | View everything; change own password; manage own KiCad tokens           |
 
    Only Administrators can restore deleted files.
+
+   A **Super administrator** is not bound by lifecycle locks: on Active and Obsolete parts it
+   can edit the specification, BOM, CAD mappings and files, undo changes and delete the part
+   (if it is not used in a BOM and has no stock records), and it can move a part to any
+   lifecycle state, including back to Draft. Every change is recorded in the part's change
+   history like any other. Rules that keep the data consistent still apply: a part with a
+   BOM can only be made Active when all its BOM parts are Active, obsolete parts cannot be
+   added to BOMs, BOMs cannot be circular and part numbers are never reused. Only a super
+   administrator can make, change or remove super administrators. Make the first one from
+   the server, for an existing account:
+
+   ```bash
+   docker compose exec parts-manager python3 app.py make-superadmin admin
+   ```
 
    Every role sees all parts, including drafts. Each part records who created it (shown as
    *Created by* in the part details). A Drafter may work on a draft it created, or on a draft

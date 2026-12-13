@@ -36,6 +36,10 @@
   `permissions.change_released_cad_details`. A released part's details say so at the top, with
   an *Edit CAD mapping settings* button that jumps to the mappings; there each mapping has an
   **Edit settings** button, and the locked fields are greyed out and labelled *locked*.
+- **Super administrator** role (schema 12): everything an Administrator can do, plus any
+  change to Active and Obsolete parts and any lifecycle move, including back to Draft, all
+  logged in the change history. It can use API tokens like any account. Only super
+  administrators grant the role; make the first with `python3 app.py make-superadmin <user>`.
 - Fixed: a part that reused a deleted draft's id showed that draft's change history.
 - Every part returned by the API, and in the web app's state, includes `allowed`: what the
   current user may do with it. `can_change` now means "may edit the design now", so it is false

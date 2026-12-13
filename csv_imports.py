@@ -6,6 +6,7 @@ import io
 import json
 
 import history
+import permissions
 
 PART_FIELDS = [
     'prefix',
@@ -95,7 +96,7 @@ def run(c, d, user, mutate):
             if d.get('mode') not in ('merge', 'replace'):
                 raise ValueError('Choose merge or replace.')
             owner = c.execute('SELECT * FROM parts WHERE id=?', (int(d['part_id']),)).fetchone()
-            if not owner or owner['lifecycle'] != 'draft':
+            if not owner or not permissions.unlocked(user, owner):
                 raise ValueError('BOM import requires a draft part.')
             bom = mutate(c, {'action': 'assembly_bom', 'id': owner['id']}, user)['id']
             baseline = [

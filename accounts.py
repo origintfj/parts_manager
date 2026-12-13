@@ -6,6 +6,8 @@ import os
 import re
 import secrets
 
+import permissions
+
 
 def password_policy():
     try:
@@ -87,9 +89,10 @@ def migrate(c, username, password):
         raise
 
 
-# admin: everything; editor: all parts; drafter: create parts and change only
-# their own, never release or obsolete; viewer: read only.
-ROLES = ('admin', 'editor', 'drafter', 'viewer')
+# superadmin: everything, including parts in any lifecycle state; admin: everything
+# else; editor: all parts; drafter: create parts and change only their own, never
+# release or obsolete; viewer: read only.
+ROLES = ('superadmin', 'admin', 'editor', 'drafter', 'viewer')
 
 
 def migrate_drafter(c):
@@ -129,6 +132,53 @@ def migrate_drafter(c):
         c.execute('PRAGMA foreign_keys=ON')
 
 
+def migrate_superadmin(c):
+    """Schema 12: allow the superadmin role. Rebuilds users as in migrate_drafter."""
+    if c.execute('PRAGMA user_version').fetchone()[0] >= 12:
+        return
+    if c.in_transaction:
+        c.commit()  # PRAGMA foreign_keys has no effect inside a transaction.
+    c.execute('PRAGMA foreign_keys=OFF')
+    c.execute('BEGIN IMMEDIATE')
+    try:
+        sql = c.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone()[0]
+        old_check = "CHECK(role IN ('admin','editor','drafter','viewer'))"
+        if old_check in sql:
+            # The schema 8 rebuild renamed the table, so SQLite stores its name quoted.
+            sql = re.sub(r'CREATE TABLE "?users"?', 'CREATE TABLE users_new', sql, count=1)
+            sql = sql.replace(
+                old_check, "CHECK(role IN ('superadmin','admin','editor','drafter','viewer'))"
+            )
+            c.execute(sql)
+            c.execute('INSERT INTO users_new SELECT * FROM users')
+            c.execute('DROP TABLE users')
+            c.execute('ALTER TABLE users_new RENAME TO users')
+        elif "'superadmin'" not in sql:
+            raise ValueError('Unexpected users table schema; migration to version 12 stopped.')
+        if c.execute('PRAGMA foreign_key_check').fetchone():
+            raise ValueError('Migration foreign-key check failed.')
+        c.execute('PRAGMA user_version=12')
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+    finally:
+        c.execute('PRAGMA foreign_keys=ON')
+
+
+def make_superadmin(c, username):
+    """Make an existing account a super administrator, from the command line.
+
+    The first super administrator can only be made this way (with access to the
+    server); after that, super administrators can make others in the web app.
+    """
+    cur = c.execute("UPDATE users SET role='superadmin' WHERE username=? AND active=1", (username,))
+    if not cur.rowcount:
+        raise ValueError(f'No active account called {username}.')
+
+
 def valid_username(value):
     value = str(value).strip()
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', value):
@@ -158,7 +208,7 @@ def action(c, d, user):
             (password_hash(requested_password(d)), user['id']),
         )
         return {'ok': True}
-    if user['role'] != 'admin':
+    if not permissions.is_admin(user):
         raise PermissionError('Administrator access required.')
     if act == 'user':
         name = valid_username(d.get('username', ''))
@@ -167,19 +217,26 @@ def action(c, d, user):
         if role not in ROLES:
             raise ValueError('Invalid role.')
         c.execute('BEGIN IMMEDIATE')
+        old = None
         if d.get('id'):
-            id = int(d['id'])
-            old = c.execute('SELECT * FROM users WHERE id=?', (id,)).fetchone()
+            old = c.execute('SELECT * FROM users WHERE id=?', (int(d['id']),)).fetchone()
             if not old:
                 raise ValueError('User not found.')
-            if id == user['id'] and (not active or role != 'admin'):
+        if permissions.SUPER in (role, old and old['role']) and user['role'] != permissions.SUPER:
+            raise PermissionError(
+                'Only a super administrator can add, change or remove super administrators.'
+            )
+        if old:
+            id = old['id']
+            if id == user['id'] and (not active or role != user['role']):
                 raise ValueError('You cannot disable or demote your own account.')
+            admins = ','.join(f"'{r}'" for r in permissions.ADMINS)
             if (
-                old['role'] == 'admin'
+                old['role'] in permissions.ADMINS
                 and old['active']
-                and (not active or role != 'admin')
+                and (not active or role not in permissions.ADMINS)
                 and c.execute(
-                    "SELECT COUNT(*) FROM users WHERE active=1 AND role='admin'"
+                    f'SELECT COUNT(*) FROM users WHERE active=1 AND role IN ({admins})'
                 ).fetchone()[0]
                 <= 1
             ):

@@ -223,7 +223,7 @@ class CadTests(unittest.TestCase):
             c.execute('PRAGMA user_version=10')
         app.init()
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 11)
+            self.assertGreaterEqual(c.execute('PRAGMA user_version').fetchone()[0], 11)
             for table in ('parts', 'part_prefixes'):
                 rows = c.execute(f'SELECT exclude_from_bom FROM {table}').fetchall()
                 self.assertEqual([r[0] for r in rows], [0])
