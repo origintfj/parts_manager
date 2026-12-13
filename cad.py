@@ -32,43 +32,6 @@ COLUMNS = (
 RELEASED_EDITABLE = ('value', 'datasheet', 'is_default', 'enabled', 'exclude_from_sim')
 
 
-def migrate(c):
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS cad_mappings (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, part_id INTEGER NOT NULL REFERENCES parts(id),
-      label TEXT NOT NULL, symbol TEXT NOT NULL, footprint TEXT NOT NULL DEFAULT '',
-      value TEXT NOT NULL DEFAULT '', datasheet TEXT NOT NULL DEFAULT '', reference TEXT NOT NULL DEFAULT 'U',
-      is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
-      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), UNIQUE(part_id,label));
-    CREATE UNIQUE INDEX IF NOT EXISTS cad_default ON cad_mappings(part_id) WHERE is_default=1;
-    CREATE TABLE IF NOT EXISTS api_tokens (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id),
-      name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, include_drafts INTEGER NOT NULL DEFAULT 0,
-      created INTEGER NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
-    """)
-    # Preserve the previous API behaviour for existing mappings, including released ones.
-    # New mappings explicitly default to inclusion in simulation in action().
-    if 'exclude_from_sim' not in {r[1] for r in c.execute('PRAGMA table_info(cad_mappings)')}:
-        c.execute(
-            'ALTER TABLE cad_mappings ADD COLUMN exclude_from_sim INTEGER NOT NULL DEFAULT 1 CHECK(exclude_from_sim IN (0,1))'
-        )
-    if c.execute('PRAGMA user_version').fetchone()[0] < 7:
-        c.execute('PRAGMA user_version=7')
-
-
-def migrate_scopes(c):
-    """Schema 9: API tokens alongside KiCad tokens, and when each token was last used."""
-    if c.execute('PRAGMA user_version').fetchone()[0] >= 9:
-        return
-    c.execute(
-        "ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'kicad' "
-        "CHECK(scope IN ('kicad','api'))"
-    )
-    c.execute('ALTER TABLE api_tokens ADD COLUMN last_used INTEGER')
-    c.execute('PRAGMA user_version=9')
-    c.commit()
-
-
 TOKEN_SCOPES = ('kicad', 'api')
 
 
@@ -302,20 +265,20 @@ def response(c, path, token):
     browse = 'm.enabled=1 AND p.lifecycle IN (' + ','.join('?' for _ in states) + ')'
     if path == '/kicad-api/v1/categories.json':
         result = c.execute(
-            "SELECT DISTINCT COALESCE(CAST(p.prefix_id AS TEXT),'unassigned') AS id, COALESCE(f.code,'Unassigned') AS name,COALESCE(f.description,'Legacy parts without a prefix') AS description FROM cad_mappings m JOIN parts p ON p.id=m.part_id LEFT JOIN part_prefixes f ON f.id=p.prefix_id WHERE "
-            + browse
-            + ' ORDER BY name',
+            'SELECT DISTINCT CAST(p.prefix_id AS TEXT) AS id, f.code AS name, f.description '
+            'FROM cad_mappings m JOIN parts p ON p.id=m.part_id '
+            'JOIN part_prefixes f ON f.id=p.prefix_id WHERE ' + browse + ' ORDER BY name',
             states,
         )
         return 200, [dict(r) for r in result]
-    match = re.fullmatch(r'/kicad-api/v1/parts/category/(unassigned|[0-9]+)\.json', path)
+    match = re.fullmatch(r'/kicad-api/v1/parts/category/([0-9]+)\.json', path)
     if match:
-        cid = match[1]
+        cid = int(match[1])
         result = c.execute(
             SELECT
             + ' WHERE '
             + browse
-            + " AND COALESCE(CAST(p.prefix_id AS TEXT),'unassigned')=? ORDER BY p.ipn,m.is_default DESC,m.label",
+            + ' AND p.prefix_id=? ORDER BY p.ipn,m.is_default DESC,m.label',
             (*states, cid),
         )
         return 200, [payload(r) for r in result]

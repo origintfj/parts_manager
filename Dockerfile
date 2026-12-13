@@ -1,6 +1,8 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data PORT=8080
 WORKDIR /app
+# Starlark interpreter for CEM export scripts (see EXPORTS.md).
+RUN pip install --no-cache-dir starlark-pyo3==2026.1.3
 # Application modules only; tests are excluded by .dockerignore.
 COPY *.py ./
 COPY static ./static

@@ -20,11 +20,12 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import accounts
 import cad
 import catalogue
+import cems
 import csv_imports
+import exports
 import history
-import lifecycle
-import parts
 import permissions
+import schema
 import sessions
 import structure
 import undo
@@ -83,62 +84,14 @@ def connect():
     return c
 
 
-BASE_SCHEMA = """
-PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS parts (
-  id INTEGER PRIMARY KEY, ipn TEXT UNIQUE NOT NULL, mpn TEXT NOT NULL DEFAULT '',
-  manufacturer TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
-  category TEXT NOT NULL DEFAULT '', package TEXT NOT NULL DEFAULT '',
-  parameters TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
-  minimum INTEGER NOT NULL DEFAULT 0 CHECK(minimum>=0));
-CREATE TABLE IF NOT EXISTS stock (
-  part_id INTEGER REFERENCES parts(id), location TEXT NOT NULL,
-  quantity INTEGER NOT NULL CHECK(quantity>=0), PRIMARY KEY(part_id,location));
-CREATE TABLE IF NOT EXISTS movements (
-  id INTEGER PRIMARY KEY, part_id INTEGER REFERENCES parts(id),
-  location TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL,
-  created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
-CREATE TABLE IF NOT EXISTS offers (
-  id INTEGER PRIMARY KEY, part_id INTEGER REFERENCES parts(id), supplier TEXT NOT NULL,
-  sku TEXT NOT NULL DEFAULT '', price TEXT NOT NULL DEFAULT '', currency TEXT NOT NULL DEFAULT 'GBP',
-  url TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS attachments (
-  id INTEGER PRIMARY KEY, part_id INTEGER REFERENCES parts(id),
-  name TEXT NOT NULL, stored TEXT UNIQUE NOT NULL);
-CREATE TABLE IF NOT EXISTS boms (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, notes TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS lines (
-  id INTEGER PRIMARY KEY, bom_id INTEGER REFERENCES boms(id) ON DELETE CASCADE,
-  part_id INTEGER REFERENCES parts(id), quantity INTEGER NOT NULL CHECK(quantity>0),
-  refs TEXT NOT NULL DEFAULT '', UNIQUE(bom_id,part_id));
-"""
-
-
 def init():
-    """Create the data folder and database, then apply any pending migrations in order.
-
-    PRAGMA user_version records the schema version: 2 accounts/numbering, 3 lifecycle,
-    4 settings, 5 unified parts, 7 CAD mappings and KiCad tokens, 8 drafter role,
-    9 personal API tokens, 10 change log, deleting drafts and files, drafts open to drafters,
-    11 exclude from BOM, 12 super administrator role.
-    """
+    """Create the data folder and the database, or upgrade the database (see schema.py)."""
     accounts.password_policy()  # Fail clearly on invalid installation policy.
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / 'attachments').mkdir(exist_ok=True)
     with connect() as c:
-        c.executescript(BASE_SCHEMA)
-        accounts.migrate(c, USER, PASSWORD)
-        lifecycle.migrate(c)
-        structure.migrate(c)
-        sessions.init(c)
-        if c.execute('PRAGMA user_version').fetchone()[0] < 5:
-            c.execute('ALTER TABLE parts DROP COLUMN part_type')
-            c.execute('PRAGMA user_version=5')
-        cad.migrate(c)
-        accounts.migrate_drafter(c)
-        cad.migrate_scopes(c)
-        history.migrate(c)
-        parts.migrate(c)
-        accounts.migrate_superadmin(c)
+        schema.init(c, USER, PASSWORD)
+        sessions.prune(c)
 
 
 def rows(c, sql, args=()):
@@ -160,6 +113,16 @@ def csv_safe(value):
     if isinstance(value, str) and value.startswith(('=', '+', '-', '@', '\t', '\r')):
         return "'" + value
     return value
+
+
+def preview(path, content, limit=4000):
+    """The start of a text file the export produced, for checking it before downloading."""
+    if path.lower().endswith(('.zip', '.pdf', '.xlsx', '.png', '.jpg')):
+        return None
+    try:
+        return content[:limit].decode()
+    except UnicodeDecodeError:
+        return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -315,6 +278,8 @@ class Handler(BaseHTTPRequestHandler):
                 'users': rows(c, users) if is_admin else [],
                 'parts': parts,
                 'boms': rows(c, 'SELECT * FROM boms ORDER BY name COLLATE NOCASE'),
+                'cems': cems.listing(c),
+                'attachment_kinds': cems.ATTACHMENT_KINDS,
             }
         )
 
@@ -326,9 +291,10 @@ class Handler(BaseHTTPRequestHandler):
         }
         result['attachments'] = rows(
             c,
-            'SELECT id,part_id,name FROM attachments WHERE part_id=? AND deleted IS NULL',
+            'SELECT id,part_id,name,kind FROM attachments WHERE part_id=? AND deleted IS NULL',
             (part_id,),
         )
+        result['cems'] = cems.part_cems(c, part_id)
         if permissions.is_admin(self.user):
             result['deleted_attachments'] = catalogue.deleted_attachments(c, part_id)
         part = c.execute('SELECT * FROM parts WHERE id=?', (part_id,)).fetchone()
@@ -358,6 +324,9 @@ class Handler(BaseHTTPRequestHandler):
             'application/octet-stream',
             {'Content-Disposition': disposition},
         )
+
+    def get_cem(self, c, qs, path):
+        self.send_json(cems.detail(c, qs['id'][0]))
 
     def get_history(self, c, qs, path):
         """Change log, newest first: all parts, or one part by `ipn` (includes deleted drafts)."""
@@ -393,6 +362,7 @@ class Handler(BaseHTTPRequestHandler):
         '/api/part': get_part,
         '/api/bom': get_bom,
         '/api/history': get_history,
+        '/api/cem': get_cem,
         '/export.csv': get_export,
     }
 
@@ -545,12 +515,23 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError(FILES_LOCKED)
         self.stored = DATA / 'attachments' / secrets.token_hex(24)
         self.stored.write_bytes(body)
+        kind = qs.get('kind', [''])[0]
+        if kind not in cems.ATTACHMENT_KINDS:
+            raise ValueError('Unknown file type.')
         attachment_id = c.execute(
-            'INSERT INTO attachments(part_id,name,stored) VALUES (?,?,?)',
-            (part, name, self.stored.name),
+            'INSERT INTO attachments(part_id,name,stored,kind) VALUES (?,?,?,?)',
+            (part, name, self.stored.name, kind),
         ).lastrowid
+        details = {'kind': kind} if kind else {}
         history.log(
-            c, part, self.user, 'attachment_added', id=attachment_id, name=name, size=len(body)
+            c,
+            part,
+            self.user,
+            'attachment_added',
+            id=attachment_id,
+            name=name,
+            size=len(body),
+            **details,
         )
         return {'ok': True, 'id': attachment_id, 'part': catalogue.detail(c, self.user, part)}
 
@@ -576,6 +557,41 @@ class Handler(BaseHTTPRequestHandler):
             result = {**result, 'part': catalogue.detail(c, self.user, part_id)}
         return result
 
+    def post_export(self, c, body, qs):
+        """Run a CEM's export for an assembly. With "preview", return the report and the list
+        of files as JSON, unlogged; otherwise send the zip and log the download. Any signed-in
+        user may export. Administrators may preview an unsaved script ("source")."""
+        d = self.json_body(body)
+        part_id = catalogue.find(c, str(d.get('part', '')))
+        source = d.get('source')
+        if source is not None and not (permissions.is_admin(self.user) and d.get('preview')):
+            raise PermissionError('Only administrators can test unsaved scripts.')
+        try:
+            export = exports.prepare(c, DATA, part_id, d.get('cem_id', 0), source)
+        except exports.ExportError as e:
+            self.send_json({'error': str(e), 'problems': e.problems}, 400)
+            return None
+        if d.get('preview'):
+            return {
+                'name': export['name'],
+                'version': export['version'],
+                'report': export['report'],
+                'files': [
+                    {'path': p, 'size': len(b), 'preview': preview(p, b)}
+                    for p, b in export['files']
+                ],
+            }
+        exports.log(c, part_id, self.user, d['cem_id'], export)
+        c.commit()
+        disposition = 'attachment; filename="' + export['name'] + '"'
+        self.send(
+            200,
+            exports.zip_bytes(export['files']),
+            'application/zip',
+            {'Content-Disposition': disposition},
+        )
+        return None
+
     POST_ROUTES = {
         '/api/login': post_login,
         '/api/logout': post_logout,
@@ -583,6 +599,7 @@ class Handler(BaseHTTPRequestHandler):
         '/api/logo': post_logo,
         '/api/upload': post_upload,
         '/api/action': post_action,
+        '/api/export': post_export,
     }
     action = None
     user = None

@@ -5,29 +5,6 @@ from collections import defaultdict
 import permissions
 
 
-def migrate(c):
-    if c.execute('PRAGMA user_version').fetchone()[0] >= 4:
-        return
-    c.execute('BEGIN IMMEDIATE')
-    try:
-        c.execute(
-            "ALTER TABLE parts ADD COLUMN part_type TEXT NOT NULL DEFAULT 'component' CHECK(part_type IN ('component','assembly'))"
-        )
-        c.execute(
-            "UPDATE parts SET part_type='assembly' WHERE id IN (SELECT assembly_id FROM boms WHERE assembly_id IS NOT NULL)"
-        )
-        # Prefix capability is superseded by part_type. Drop it rather than keep
-        # two sources of truth; all existing BOM owners keep their assembly type.
-        c.execute('ALTER TABLE part_prefixes DROP COLUMN can_have_bom')
-        c.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
-        c.execute("INSERT INTO settings VALUES ('company_name','')")
-        c.execute('PRAGMA user_version=4')
-        c.commit()
-    except Exception:
-        c.rollback()
-        raise
-
-
 def settings(c):
     return dict(c.execute('SELECT key,value FROM settings').fetchall())
 
@@ -65,9 +42,7 @@ def graph(c):
     parts = {r['id']: dict(r) for r in c.execute('SELECT * FROM parts')}
     children = defaultdict(list)
     parents = defaultdict(list)
-    for r in c.execute(
-        'SELECT l.*,b.assembly_id FROM lines l JOIN boms b ON b.id=l.bom_id WHERE b.assembly_id IS NOT NULL'
-    ):
+    for r in c.execute('SELECT l.*,b.assembly_id FROM lines l JOIN boms b ON b.id=l.bom_id'):
         edge = dict(r)
         children[r['assembly_id']].append(edge)
         parents[r['part_id']].append(edge)
@@ -80,7 +55,7 @@ def where_used(c, id, all_revisions=False):
         raise ValueError('Part not found.')
     p = parts[id]
     ids = [id]
-    if all_revisions and p['prefix_id'] is not None:
+    if all_revisions:
         ids = [
             x['id']
             for x in parts.values()
@@ -110,14 +85,7 @@ def where_used(c, id, all_revisions=False):
                 }
             )
             stack.append((parent, route, total))
-    legacy = [
-        dict(r)
-        for r in c.execute(
-            'SELECT b.id,b.name,l.part_id,l.quantity,l.refs FROM boms b JOIN lines l ON l.bom_id=b.id WHERE b.assembly_id IS NULL'
-        )
-        if r['part_id'] in ids
-    ]
-    return {'uses': result, 'legacy': legacy}
+    return {'uses': result}
 
 
 def explode(c, id, build):

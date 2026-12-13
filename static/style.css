@@ -561,3 +561,22 @@ button:disabled {
   margin: 8px;
   color: #c6d4e2;
 }
+pre.code {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #f5f8fb;
+  padding: 12px;
+  border-radius: 6px;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  max-height: 320px;
+  overflow: auto;
+}
+textarea.code-editor {
+  width: 100%;
+  min-height: 360px;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  white-space: pre;
+  tab-size: 4;
+}

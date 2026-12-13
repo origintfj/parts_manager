@@ -8,40 +8,6 @@ they have their own history in the movements table.
 import json
 
 
-def migrate(c):
-    """Schema 10: change log, soft-deleted attachments, reserved part numbers, agent_edit."""
-    if c.execute('PRAGMA user_version').fetchone()[0] >= 10:
-        return
-    statements = [
-        'ALTER TABLE parts ADD COLUMN agent_edit INTEGER NOT NULL DEFAULT 0 '
-        'CHECK(agent_edit IN (0,1))',
-        'ALTER TABLE attachments ADD COLUMN deleted TEXT',
-        'ALTER TABLE attachments ADD COLUMN deleted_by INTEGER REFERENCES users(id)',
-        """CREATE TABLE part_history (
-          id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL, ipn TEXT NOT NULL,
-          user_id INTEGER REFERENCES users(id), event TEXT NOT NULL,
-          details TEXT NOT NULL DEFAULT '{}',
-          created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')))""",
-        'CREATE INDEX part_history_part ON part_history(part_id)',
-        'CREATE INDEX part_history_ipn ON part_history(ipn COLLATE NOCASE)',
-        # Part numbers of deleted drafts. They are never allocated again.
-        """CREATE TABLE retired_ipns (
-          ipn TEXT PRIMARY KEY, prefix_id INTEGER, part_number INTEGER, revision INTEGER,
-          deleted TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')))""",
-        'PRAGMA user_version=10',
-    ]
-    # One transaction, so a failed upgrade leaves the database as it was.
-    if not c.in_transaction:
-        c.execute('BEGIN IMMEDIATE')
-    try:
-        for sql in statements:
-            c.execute(sql)
-        c.commit()
-    except Exception:
-        c.rollback()
-        raise
-
-
 def log(c, part_id, user, event, **details):
     ipn = c.execute('SELECT ipn FROM parts WHERE id=?', (part_id,)).fetchone()[0]
     c.execute(

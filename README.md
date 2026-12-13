@@ -1,8 +1,9 @@
 # Parts Manager
 
 A small self-hosted web app for managing electronic parts: controlled part numbers with
-revisions, stock by location, suppliers, attachments, nested BOMs and a read-only KiCad
-library API. It is a single Python process using only the standard library and SQLite,
+revisions, stock by location, suppliers, attachments, nested BOMs, a read-only KiCad
+library API and assembly exports for contract manufacturers. It is a single Python process
+using the standard library and SQLite, plus the Starlark interpreter for export scripts,
 packaged to run with Docker Compose on a NAS (written for Synology, works on any Docker host).
 
 **Scripts and AI agents:** everything can be done over a token-authenticated JSON API
@@ -186,9 +187,9 @@ next revision is `-02`. This matters because the draft may already have been pla
 design (for example through a KiCad token that includes drafts).
 
 To change a released part, open it and choose **New revision**: this creates the same number
-with the next revision (e.g. `-01`) in Draft, copying the specification, BOM, CAD mappings
-and files (each file is copied, so the new revision can delete or replace it without
-affecting the released one).
+with the next revision (e.g. `-01`) in Draft, copying the specification, BOM, CAD mappings,
+supplier entries (with their CEM corrections) and files (each file is copied, so the new
+revision can delete or replace it without affecting the released one).
 **Duplicate part** instead creates a *new* part number from the same specification (also
 copying BOM and CAD mappings, but not stock, suppliers, history or attachments).
 
@@ -202,7 +203,12 @@ In a part's details:
   reason. Stock cannot go negative. Each adjustment is recorded with the user and time; the
   latest 100 movements are shown.
 - **Suppliers** — any number of supplier entries with stock code, price, currency and link.
+  **Edit** changes an entry. An entry can be linked to a CEM (contract manufacturer), making
+  its stock code that CEM's part number, with placement corrections for that CEM (see
+  [CEM exports](#cem-exports)).
 - **Attachments** — upload files up to 20 MB (datasheets, drawings) and download them again.
+  Each file has a type (Datasheet, Schematic, Gerbers, Position file, Assembly drawing or Other);
+  CEM exports read the position file and Gerbers.
   Files can be added and deleted only while a part is a draft; they are locked on release like
   the specification. **✕** deletes a file; the file is kept on disk, and an Administrator can
   restore it from **Deleted files** while the part is still a draft.
@@ -231,6 +237,16 @@ that have one.
 From a part you can see **Where used** (which BOMs include it, optionally through
 higher-level assemblies and across all revisions) and, for a part with a BOM, the expanded
 tree and flattened totals for a build quantity, compared with stock on hand.
+
+### CEM exports
+
+Administrators add the contract manufacturers (CEMs) that assemble boards under **CEMs**,
+each with an export script that writes its BOM and placement files. On an assembly part,
+**Assembly exports** lists the CEMs that can build it. **Export…** checks the BOM against the
+file marked as the position file, shows what will be produced, and downloads a zip. Each
+download is recorded in the part's change history. See [EXPORTS.md](EXPORTS.md) for setting
+up, the checks, placement corrections and writing scripts. A JLCPCB script is included in
+[`cem_scripts/`](cem_scripts).
 
 ### CSV import
 
@@ -428,13 +444,15 @@ Hyper Backup or a snapshot of the stopped folder works too. The CSV export is no
 docker compose up -d --build
 ```
 
-Database migrations run automatically on startup. After an upgrade, do not run older
-application code against the database; restore the backup to roll back. See
-[CHANGELOG.md](CHANGELOG.md) for what changed.
+The database is upgraded automatically on startup. Each release upgrades only from the
+previous schema version, so upgrade one release at a time; an older database is refused with a
+message saying so. After an upgrade, do not run older application code against the database;
+restore the backup to roll back. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Development
 
-The app needs only Python 3.10+; there are no dependencies to install.
+The app needs Python 3.10+ and, for CEM exports only, the `starlark-pyo3` package
+(`pip install starlark-pyo3`; the Docker image installs it). Everything else works without it.
 
 **Run locally** against a data folder (a copy of the NAS data, or an empty folder for a fresh
 database):
@@ -460,7 +478,8 @@ the app.
 
 | File              | Purpose                                                                 |
 | ----------------- | ----------------------------------------------------------------------- |
-| `app.py`          | Entry point: configuration, database setup and migrations, HTTP routes  |
+| `app.py`          | Entry point: configuration, database setup, HTTP routes                 |
+| `schema.py`       | The database schema, and the upgrade from the previous version          |
 | `parts.py`        | Part, stock, supplier and BOM-line actions; dispatches all `/api/action` requests |
 | `accounts.py`     | Users, roles, password policy and hashing, prefixes and number allocation |
 | `sessions.py`     | Browser sign-in sessions (cookie tokens, stored hashed)                 |
@@ -470,8 +489,13 @@ the app.
 | `cad.py`          | CAD mappings, KiCad and personal API tokens, and the KiCad HTTP library API |
 | `catalogue.py`    | Search and full part details for the agent API (`/api/me`, `/api/parts`) |
 | `permissions.py`  | Who may do what to a part; used to enforce the rules and to report them |
-| `history.py`      | Change log (and the schema 10 upgrade that added it)                    |
+| `history.py`      | Change log                                                              |
 | `undo.py`         | Undo one change-log entry on a draft by applying the opposite action    |
+| `cems.py`         | CEMs, their export script versions and the assemblies they build (and the schema 13 upgrade) |
+| `exports.py`      | CEM exports: gathering and checking the data, running the script, building the zip |
+| `sandbox.py`      | Runs one export script in its own process, with time and memory limits  |
+| `cem_scripts/`    | Example export scripts (JLCPCB), uploaded through the web app            |
+| `EXPORTS.md`      | CEM exports and the export script reference                             |
 | `static/`         | Browser UI (`index.html`, `app.js`, `style.css`, login page)            |
 | `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
 | `API.md`          | HTTP API reference for scripts and AI agents                            |
@@ -479,5 +503,7 @@ the app.
 All browser changes go through `POST /api/action` with an `action` field (see `ACTIONS` in
 `parts.py`). Permissions are defined once in `permissions.py`, enforced in `parts.py`
 (`check_permission`) and sent with every part as `allowed`; the browser only hides controls that
-the server would refuse. The schema version is stored in SQLite's `PRAGMA user_version`; migrations in
-`init()` in `app.py` bring older databases up to date.
+the server would refuse. The schema version is stored in SQLite's `PRAGMA user_version`. `schema.py` creates a new
+database whole, and upgrades one from the previous version only (`UPGRADES`). When changing
+the schema, change `SCHEMA` and add the upgrade from the current version; once every database
+is upgraded, the older upgrade can be removed.

@@ -171,8 +171,9 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 `created_by`, `created_by_name`, `agent_edit` (1 if the draft is open to drafters), `can_change`, `allowed`, and:
 
 - `stock` — `[{"location", "quantity"}]`
-- `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url"}]`
-- `attachments` — `[{"id", "name", "download_url"}]`
+- `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url", "cem_id", "cem", "preferred", "rot_offset", "x_offset", "y_offset", "notes"}]`. `cem_id`/`cem` name the CEM whose part number the entry is (or null). The offsets are placement corrections for that CEM (see [EXPORTS.md](EXPORTS.md)).
+- `attachments` — `[{"id", "name", "kind", "download_url"}]`. `kind` is `""` (other), `datasheet`, `schematic`, `gerbers`, `position` or `drawing`.
+- `cems` — the CEMs that can build this assembly `[{"id", "name", "active"}]`
 - `bom` — `null`, or `{"id", "lines": [{"line_id", "part_id", "ipn", "description", "lifecycle", "quantity", "refs"}]}`
 - `cad_mappings` — KiCad mappings `[{"id", "label", "symbol", "footprint", "value", "datasheet", "reference", "is_default", "enabled", "exclude_from_sim"}]`
 - `used_in` — BOMs that include this part `[{"part_id", "ipn", "lifecycle", "quantity", "refs"}]`
@@ -194,12 +195,16 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
   (`details.changes` is `{field: [old, new]}`), `lifecycle`, `deleted`, `supplier_added`,
   `supplier_removed`, `bom_created`, `bom_assigned`, `bom_cleared`, `bom_line_added`,
   `bom_line_changed`, `bom_line_removed`, `cad_added`, `cad_changed`, `cad_removed`,
-  `attachment_added`, `attachment_deleted`, `attachment_restored`. Stock adjustments are in
+  `attachment_added`, `attachment_deleted`, `attachment_restored`, `attachment_kind`,
+  `supplier_changed`, `cem_linked`, `cem_unlinked`, `exported` (`details`: `cem`, script
+  `version`, and `files` with each `path`, `size` and `sha256`). Stock adjustments are in
   `recent_movements`, not here.
 - `GET /api/where-used?id={part id}&all=1` — every assembly that uses the part, through all
   levels (`all=1` includes other revisions of the same number).
 - `GET /api/structure?id={part id}&build={quantity}` — the expanded BOM tree and flattened
   totals for building that many, compared with stock.
+- `GET /api/cem?id={cem id}` — a CEM with its export script versions and the current script's
+  `source`. `GET /api/state` lists all CEMs under `cems`.
 - `GET /export.csv` — the whole catalogue as CSV.
 
 ## Changing: `POST /api/action`
@@ -221,7 +226,7 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 | `part`      | **Create:** `prefix_id` (required), `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum` (whole number ≥ 0), `exclude_from_bom` (`1` or `0`; default: the prefix's), optional `supplier` + `sku` to add a first supplier entry | Starts in Draft at revision 00. Returns `id` and `part` (with its new `ipn`). |
 | `part`      | **Edit:** `id` plus any of the fields above except `prefix_id`        | Draft only. |
 | `part`      | `agent_edit`: `1` or `0`, on create or edit                           | Opens the draft to drafters (or closes it). Editors and administrators only. |
-| `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM, CAD mappings and files (not stock or suppliers). Older revisions keep their own lifecycle. |
+| `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM, CAD mappings, supplier entries (with their CEM corrections) and files (not stock). Older revisions keep their own lifecycle. |
 | `duplicate` | `source_id`, optional `prefix_id` and any specification field to override | New part number at revision 00, copying specification, BOM and CAD mappings. |
 | `lifecycle` | `id`, `lifecycle`: `active` or `obsolete`                             | Editors and administrators only. |
 | `delete_part` | `id` of a draft                                                     | Deletes the draft with its BOM, CAD mappings, suppliers and files. Refused if it is used in any BOM or has stock or stock history. Its part number is never reused. Returns `{"ok": true, "deleted": "RES-000012-01"}` (no `part`). |
@@ -231,8 +236,25 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 | Action         | Fields | Notes |
 | -------------- | ------ | ----- |
 | `stock`        | `part_id`, `location`, `delta` (non-zero whole number, + adds, − removes), `reason` | Stock cannot go below zero at a location. Recorded with your username. |
-| `offer`        | `part_id`, `supplier`, `currency` (e.g. `GBP`), optional `sku`, `price` (decimal ≥ 0, as a string), `url` (http/https) | Adds a supplier entry. |
+| `offer`        | `part_id`, `supplier`, `currency` (e.g. `GBP`), optional `sku`, `price` (decimal ≥ 0, as a string), `url` (http/https), `notes`, `cem_id` (the CEM whose part number `sku` is) and, with `cem_id`: `rot_offset` (degrees, ±360), `x_offset`, `y_offset` (mm, ±100), `preferred` (`1`/`0`). Add `id` to change an existing entry (send all its fields). | Adds or changes a supplier entry. Marking one preferred clears the others for the same CEM. Allowed on released parts, like adding suppliers. |
 | `remove_offer` | `id` of the supplier entry | |
+
+### CEMs and exports
+
+| Action        | Fields | Notes |
+| ------------- | ------ | ----- |
+| `cem`         | `name`, optional `notes`, `active` (`1`/`0`); `id` to edit | Administrators only. Adds or edits a CEM. |
+| `cem_script`  | `cem_id`, `source` (Starlark, up to 200 KB) | Administrators only. Checks the script defines `export(data)` and saves it as the next version. |
+| `cem_link`    | `part_id`, `cem_id` | Lists the CEM on an assembly. Same permission as changing suppliers. |
+| `cem_unlink`  | `part_id`, `cem_id` | |
+
+**`POST /api/export`** runs a CEM's export script for an assembly (see [EXPORTS.md](EXPORTS.md)).
+Send JSON `{"part": "PCA-000000-00", "cem_id": 1}` to get the zip (`application/zip`), which is
+recorded in the part's history. Add `"preview": true` to get, without recording anything,
+`{"name", "version", "report", "files": [{"path", "size", "preview"}]}` (`preview` is the start of
+each text file). Administrators may add `"source"` to a preview to test an unsaved script. Any
+signed-in user may export. If the export cannot run, the response is 400 with `error` and
+`problems` (every problem found).
 
 ### BOMs
 
@@ -258,7 +280,8 @@ curl -s -X POST -H "Authorization: Bearer $PARTS_TOKEN" --data-binary @datasheet
   "$PARTS_URL/api/upload?part_id=RES-000003-00&name=datasheet.pdf"
 ```
 
-`part_id` may be a part number or id; `name` is the file name shown to users. Returns the
+`part_id` may be a part number or id; `name` is the file name shown to users; optional `kind`
+sets its type (see `attachments` above). Returns the
 attachment `id` and the updated `part`. Draft parts only: files are locked on release (create
 a new revision, which starts with copies of the current files).
 
@@ -266,6 +289,7 @@ a new revision, which starts with copies of the current files).
 | -------------------- | ------ | ----- |
 | `delete_attachment`  | `id` of the attachment | Removes it from the part. The file is kept so an administrator can restore it. |
 | `restore_attachment` | `id` of the attachment | Administrators only. |
+| `attachment_kind`    | `id`, `kind` | Sets the file's type, for example `position` for the position file that CEM exports read. Draft parts only, like the files. |
 
 ### Undo
 

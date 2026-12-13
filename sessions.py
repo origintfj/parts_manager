@@ -12,10 +12,8 @@ COOKIE = 'parts_session'
 LIFETIME = 12 * 60 * 60
 
 
-def init(c):
-    c.execute("""CREATE TABLE IF NOT EXISTS sessions (
-        token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-        credential_hash TEXT NOT NULL, expires INTEGER NOT NULL)""")
+def prune(c):
+    """Delete expired sessions."""
     c.execute('DELETE FROM sessions WHERE expires<=?', (int(time.time()),))
 
 

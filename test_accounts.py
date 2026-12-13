@@ -141,25 +141,3 @@ class AccountsTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
             t.join()
-
-    def test_legacy_migration(self):
-        # Build a representative v1 schema and confirm legacy IDs survive upgrade.
-        legacy = Path(self.tmp.name) / 'legacy'
-        legacy.mkdir()
-        app.DATA = legacy
-        with app.connect() as c:
-            c.executescript(
-                "CREATE TABLE parts(id INTEGER PRIMARY KEY,ipn TEXT UNIQUE NOT NULL); CREATE TABLE movements(id INTEGER PRIMARY KEY,part_id INTEGER); INSERT INTO parts VALUES(7,'my-old-part'); INSERT INTO movements VALUES(4,7); PRAGMA user_version=1;"
-            )
-            accounts.migrate(c, 'admin', app.PASSWORD)
-            self.assertEqual(
-                c.execute('SELECT ipn FROM parts WHERE id=7').fetchone()[0], 'my-old-part'
-            )
-            self.assertIsNone(c.execute('SELECT user_id FROM movements WHERE id=4').fetchone()[0])
-            self.assertEqual(c.execute('SELECT COUNT(*) FROM part_prefixes').fetchone()[0], 0)
-            accounts.migrate(c, 'other', 'ignored')
-            self.assertEqual(c.execute('SELECT COUNT(*) FROM users').fetchone()[0], 1)
-
-
-if __name__ == '__main__':
-    unittest.main()

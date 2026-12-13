@@ -1,6 +1,7 @@
 """Read queries behind the agent-friendly endpoints: /api/me, /api/prefixes, /api/parts."""
 
 import cad
+import cems
 import history
 import permissions
 import undo
@@ -140,12 +141,16 @@ def detail(c, user, part_id):
         'SELECT location,quantity FROM stock WHERE part_id=? ORDER BY location', part_id
     )
     part['offers'] = rows(
-        'SELECT id,supplier,sku,price,currency,url FROM offers WHERE part_id=? ORDER BY id', part_id
+        'SELECT o.id,o.supplier,o.sku,o.price,o.currency,o.url,o.cem_id,m.name AS cem,o.preferred,'
+        'o.rot_offset,o.x_offset,o.y_offset,o.notes FROM offers o '
+        'LEFT JOIN cems m ON m.id=o.cem_id WHERE o.part_id=? ORDER BY o.id',
+        part_id,
     )
+    part['cems'] = cems.part_cems(c, part_id)
     part['attachments'] = [
         {**a, 'download_url': f'/attachment/{a["id"]}'}
         for a in rows(
-            'SELECT id,name FROM attachments WHERE part_id=? AND deleted IS NULL ORDER BY id',
+            'SELECT id,name,kind FROM attachments WHERE part_id=? AND deleted IS NULL ORDER BY id',
             part_id,
         )
     ]
@@ -172,15 +177,11 @@ def detail(c, user, part_id):
         'WHERE l.part_id=? ORDER BY p.ipn',
         part_id,
     )
-    part['revisions'] = (
-        rows(
-            'SELECT id,ipn,revision,lifecycle FROM parts WHERE prefix_id=? AND part_number=? '
-            'ORDER BY revision',
-            r['prefix_id'],
-            r['part_number'],
-        )
-        if r['prefix_id'] is not None
-        else []
+    part['revisions'] = rows(
+        'SELECT id,ipn,revision,lifecycle FROM parts WHERE prefix_id=? AND part_number=? '
+        'ORDER BY revision',
+        r['prefix_id'],
+        r['part_number'],
     )
     part['recent_movements'] = rows(
         'SELECT m.created,m.location,m.delta,m.reason,u.username FROM movements m '

@@ -25,7 +25,7 @@ class LifecycleTest(unittest.TestCase):
             return app.mutate(c, d, self.user)
 
     def test_release_revision_obsolete(self):
-        a = self.act(action='part', prefix_id=1, part_type='assembly')['id']
+        a = self.act(action='part', prefix_id=1)['id']
         r = self.act(action='part', prefix_id=2)['id']
         with app.connect() as c:
             self.assertEqual(
@@ -58,7 +58,7 @@ class LifecycleTest(unittest.TestCase):
         self.act(action='lifecycle', id=a, lifecycle='obsolete')
         with self.assertRaises(ValueError):
             self.act(action='lifecycle', id=a, lifecycle='draft')
-        nextpart = self.act(action='part', prefix_id=1, part_type='assembly')['id']
+        nextpart = self.act(action='part', prefix_id=1)['id']
         with app.connect() as c:
             self.assertEqual(
                 c.execute('SELECT ipn FROM parts WHERE id=?', (nextpart,)).fetchone()[0],
@@ -118,9 +118,9 @@ class LifecycleTest(unittest.TestCase):
         # Remaining stock of the obsolete revision can still be used up.
         self.act(action='stock', part_id=r0, location='Shelf', delta=-10, reason='Used')
 
-    def test_cycle_and_legacy_assignment(self):
-        a = self.act(action='part', prefix_id=1, part_type='assembly')['id']
-        b = self.act(action='part', prefix_id=1, part_type='assembly')['id']
+    def test_circular_boms_are_refused(self):
+        a = self.act(action='part', prefix_id=1)['id']
+        b = self.act(action='part', prefix_id=1)['id']
         ba = self.act(action='assembly_bom', id=a)['id']
         bb = self.act(action='assembly_bom', id=b)['id']
         self.act(action='line', bom_id=ba, part_id=b, quantity=1)
@@ -128,15 +128,6 @@ class LifecycleTest(unittest.TestCase):
             self.act(action='line', bom_id=bb, part_id=a, quantity=1)
         with self.assertRaises(ValueError):
             self.act(action='line', bom_id=bb, part_id=b, quantity=1)
-        other = self.act(action='part', prefix_id=1, part_type='assembly')['id']
-        with app.connect() as c:
-            legacy = c.execute("INSERT INTO boms(name) VALUES ('Legacy')").lastrowid
-            c.execute('INSERT INTO lines(bom_id,part_id,quantity) VALUES (?,?,1)', (legacy, b))
-        self.act(action='assembly_bom', id=other, legacy_id=legacy)
-        with app.connect() as c:
-            self.assertEqual(
-                c.execute('SELECT assembly_id FROM boms WHERE id=?', (legacy,)).fetchone()[0], other
-            )
 
 
 if __name__ == '__main__':

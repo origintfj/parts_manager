@@ -1,11 +1,13 @@
 """Part, stock, supplier and BOM-line actions, plus dispatch to the other modules."""
 
+import math
 import secrets
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 import accounts
 import cad
+import cems
 import history
 import lifecycle
 import permissions
@@ -35,28 +37,6 @@ TEXT_FIELDS = [
     'parameters',
     'notes',
 ]
-
-
-def migrate(c):
-    """Schema 11: parts can be excluded from the BOM, with a default per prefix.
-
-    Every existing part and prefix starts included (0).
-    """
-    if c.execute('PRAGMA user_version').fetchone()[0] >= 11:
-        return
-    if not c.in_transaction:
-        c.execute('BEGIN IMMEDIATE')
-    try:
-        for table in ('parts', 'part_prefixes'):
-            c.execute(
-                f'ALTER TABLE {table} ADD COLUMN exclude_from_bom INTEGER NOT NULL DEFAULT 0 '
-                'CHECK(exclude_from_bom IN (0,1))'
-            )
-        c.execute('PRAGMA user_version=11')
-        c.commit()
-    except Exception:
-        c.rollback()
-        raise
 
 
 def integer(v, minimum=0):
@@ -100,6 +80,10 @@ def copy_design(c, source_id, new_id, ipn):
             (bom_id, source['id']),
         )
     cad.copy(c, source_id, new_id)
+    c.execute(
+        'INSERT INTO part_cems(part_id,cem_id) SELECT ?,cem_id FROM part_cems WHERE part_id=?',
+        (new_id, source_id),
+    )
 
 
 def save_part(c, d, user, origin=None):
@@ -175,8 +159,8 @@ def duplicate(c, d, user):
 def revision(c, d, user):
     begin(c)
     old = c.execute('SELECT * FROM parts WHERE id=?', (integer(d['id'], 1),)).fetchone()
-    if not old or old['prefix_id'] is None:
-        raise ValueError('Only numbered parts can have new revisions.')
+    if not old:
+        raise ValueError('Part not found.')
     prefix = c.execute(
         'SELECT * FROM part_prefixes WHERE id=? AND active=1', (old['prefix_id'],)
     ).fetchone()
@@ -198,6 +182,14 @@ def revision(c, d, user):
     new_id = insert(c, 'parts', values)
     history.log(c, new_id, user, 'created', revision_of=old['ipn'])
     copy_design(c, old['id'], new_id, ipn)
+    # Supplier entries carry over with their CEM corrections: a new revision is usually
+    # bought and placed the same way.
+    columns = ','.join(OFFER_FIELDS)
+    c.execute(
+        f'INSERT INTO offers(part_id,{columns}) SELECT ?,{columns} FROM offers '
+        'WHERE part_id=? ORDER BY id',
+        (new_id, old['id']),
+    )
     # Files are locked on release, so a new revision starts with the old one's files.
     # Each copy gets its own stored file (app.py writes it), so deleting one is safe.
     copies = []
@@ -244,7 +236,29 @@ def adjust_stock(c, d, user):
     return {'ok': True}
 
 
-def add_offer(c, d, user):
+# Supplier entry fields, as logged and restored by undo.
+OFFER_FIELDS = undo.OFFER_FIELDS
+# Placement corrections on a supplier entry linked to a CEM: (largest magnitude, unit).
+OFFSET_LIMITS = {'rot_offset': (360, 'degrees'), 'x_offset': (100, 'mm'), 'y_offset': (100, 'mm')}
+
+
+def offset(d, key):
+    limit, unit = OFFSET_LIMITS[key]
+    raw = str(d.get(key, '') or '0').strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f'Enter a number for {key.replace("_", " ")}.') from None
+    if not math.isfinite(value) or abs(value) > limit:
+        raise ValueError(
+            f'{key.replace("_", " ").capitalize()} must be from -{limit} to {limit} {unit}.'
+        )
+    return value
+
+
+def save_offer(c, d, user):
+    """Add a supplier entry, or change one (with `id`). Entries linked to a CEM also carry
+    that CEM's placement corrections; one of several for the same CEM can be preferred."""
     url = clean(d, 'url')
     if url and urlparse(url).scheme not in ('http', 'https'):
         raise ValueError('Use an http or https supplier URL.')
@@ -263,12 +277,62 @@ def add_offer(c, d, user):
         'price': price,
         'currency': clean(d, 'currency', True),
         'url': url,
+        'cem_id': integer(d['cem_id'], 1) if str(d.get('cem_id') or '').strip() else None,
+        'preferred': cad.flag(d, 'preferred'),
+        'notes': clean(d, 'notes'),
     }
+    for key in OFFSET_LIMITS:
+        offer[key] = offset(d, key) if offer['cem_id'] else 0.0
+    if not offer['cem_id']:
+        offer['preferred'] = 0
     begin(c)
     lifecycle.part(c, offer['part_id'])
-    offer_id = insert(c, 'offers', offer)
-    history.log(c, offer.pop('part_id'), user, 'supplier_added', offer_id=offer_id, **offer)
-    return {'ok': True}
+    if offer['cem_id']:
+        cems.cem_row(c, offer['cem_id'])
+    old = None
+    if d.get('id'):
+        old = c.execute(
+            'SELECT * FROM offers WHERE id=? AND part_id=?', (integer(d['id'], 1), offer['part_id'])
+        ).fetchone()
+        if not old:
+            raise ValueError('Supplier entry not found.')
+    if offer['preferred']:
+        # Only one preferred entry per CEM.
+        for other in c.execute(
+            'SELECT * FROM offers WHERE part_id=? AND cem_id=? AND preferred=1 AND id!=?',
+            (offer['part_id'], offer['cem_id'], old['id'] if old else 0),
+        ).fetchall():
+            c.execute('UPDATE offers SET preferred=0 WHERE id=?', (other['id'],))
+            history.log(
+                c,
+                offer['part_id'],
+                user,
+                'supplier_changed',
+                offer_id=other['id'],
+                supplier=other['supplier'],
+                sku=other['sku'],
+                changes={'preferred': [1, 0]},
+            )
+    part_id = offer.pop('part_id')
+    if old:
+        assignments = ','.join(k + '=?' for k in offer)
+        c.execute(f'UPDATE offers SET {assignments} WHERE id=?', [*offer.values(), old['id']])
+        changed = history.changes(old, offer, OFFER_FIELDS)
+        if changed:
+            history.log(
+                c,
+                part_id,
+                user,
+                'supplier_changed',
+                offer_id=old['id'],
+                supplier=offer['supplier'],
+                sku=offer['sku'],
+                changes=changed,
+            )
+        return {'ok': True, 'id': old['id']}
+    offer_id = insert(c, 'offers', {'part_id': part_id, **offer})
+    history.log(c, part_id, user, 'supplier_added', offer_id=offer_id, **offer)
+    return {'ok': True, 'id': offer_id}
 
 
 def remove_offer(c, d, user):
@@ -277,13 +341,9 @@ def remove_offer(c, d, user):
     if not offer:
         raise ValueError('Supplier entry not found.')
     c.execute('DELETE FROM offers WHERE id=?', (offer['id'],))
-    fields = {k: offer[k] for k in ('supplier', 'sku', 'price', 'currency', 'url')}
+    fields = {k: offer[k] for k in OFFER_FIELDS}
     history.log(c, offer['part_id'], user, 'supplier_removed', **fields)
     return {'ok': True}
-
-
-def legacy_bom(c, d, user):
-    raise ValueError('Create a BOM from an assembly part instead.')
 
 
 def save_line(c, d, user):
@@ -375,7 +435,7 @@ def delete_part(c, d, user):
         (part['ipn'], part['prefix_id'], part['part_number'], part['revision']),
     )
     c.execute('DELETE FROM boms WHERE assembly_id=?', (part['id'],))  # Lines cascade.
-    for table in ('cad_mappings', 'offers', 'attachments', 'lifecycle_events'):
+    for table in ('cad_mappings', 'offers', 'attachments', 'lifecycle_events', 'part_cems'):
         c.execute(f'DELETE FROM {table} WHERE part_id=?', (part['id'],))
     c.execute('DELETE FROM parts WHERE id=?', (part['id'],))
     # app.py removes these files once the deletion is committed.
@@ -412,6 +472,27 @@ def delete_attachment(c, d, user):
     return {'ok': True}
 
 
+def attachment_kind(c, d, user):
+    """Say what a file is (for example the position file that CEM exports read)."""
+    begin(c)
+    row = attachment(c, d, user)
+    kind = str(d.get('kind', '')).strip()
+    if kind not in cems.ATTACHMENT_KINDS:
+        raise ValueError('Unknown file type.')
+    if kind != row['kind']:
+        c.execute('UPDATE attachments SET kind=? WHERE id=?', (kind, row['id']))
+        history.log(
+            c,
+            row['part_id'],
+            user,
+            'attachment_kind',
+            id=row['id'],
+            name=row['name'],
+            changes={'kind': [row['kind'], kind]},
+        )
+    return {'ok': True}
+
+
 def restore_attachment(c, d, user):
     begin(c)
     row = attachment(c, d, user)
@@ -427,14 +508,18 @@ ACTIONS = {
     'duplicate': duplicate,
     'revision': revision,
     'stock': adjust_stock,
-    'offer': add_offer,
+    'offer': save_offer,
     'remove_offer': remove_offer,
-    'bom': legacy_bom,
     'line': save_line,
     'remove_line': remove_line,
     'delete_part': delete_part,
     'delete_attachment': delete_attachment,
     'restore_attachment': restore_attachment,
+    'attachment_kind': attachment_kind,
+    'cem': cems.admin_action,
+    'cem_script': cems.admin_action,
+    'cem_link': cems.link_action,
+    'cem_unlink': cems.link_action,
     'undo': lambda c, d, user: undo.undo(c, d, user, mutate),
     'lifecycle': lifecycle.action,
     'assembly_bom': lifecycle.action,
@@ -478,6 +563,11 @@ PART_TARGETS = {
     'restore_attachment': lambda c, d: scalar(
         c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
     ),
+    'attachment_kind': lambda c, d: scalar(
+        c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
+    ),
+    'cem_link': lambda c, d: d['part_id'],
+    'cem_unlink': lambda c, d: d['part_id'],
     'undo': lambda c, d: scalar(c, 'SELECT part_id FROM part_history WHERE id=?', d['id']),
 }
 # The permission (see permissions.allowed) each action needs on the part it targets.
@@ -497,9 +587,14 @@ ACTION_PERMISSIONS = {
     'delete_part': 'delete',
     'delete_attachment': 'delete_attachments',
     'restore_attachment': 'restore_attachments',
+    'attachment_kind': 'attach',
+    'cem_link': 'suppliers',
+    'cem_unlink': 'suppliers',
 }
 # Actions about the drafter's own account, allowed as for every role.
 DRAFTER_SELF_SERVICE = ('password', 'token_create', 'token_revoke')
+# Actions whose handler checks its own permission (administrators only).
+ADMIN_ACTIONS = ('cem', 'cem_script')
 
 
 CREATING_ACTIONS = ('part', 'duplicate', 'revision')
@@ -530,7 +625,7 @@ def check_permission(c, d, user):
     permission = ACTION_PERMISSIONS.get(action)
     if permission:
         permissions.require(c, user, PART_TARGETS[action](c, d), permission)
-    elif user['role'] == 'drafter' and action not in DRAFTER_SELF_SERVICE:
+    elif user['role'] == 'drafter' and action not in (*DRAFTER_SELF_SERVICE, *ADMIN_ACTIONS):
         raise PermissionError('Drafters cannot do this. Ask an editor or administrator.')
 
 

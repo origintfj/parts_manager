@@ -44,7 +44,7 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(c.execute('SELECT COUNT(*) FROM movements').fetchone()[0], 2)
 
     def test_bom_updates_and_foreign_keys(self):
-        assembly = self.act(action='part', prefix_id=1, part_type='assembly')['id']
+        assembly = self.act(action='part', prefix_id=1)['id']
         bom = self.act(action='assembly_bom', id=assembly)['id']
         self.act(action='line', bom_id=bom, part_id=self.part, quantity=2, refs='R1,R2')
         self.act(action='line', bom_id=bom, part_id=self.part, quantity=3, refs='R1-R3')

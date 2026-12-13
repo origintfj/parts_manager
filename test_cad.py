@@ -9,6 +9,7 @@ from pathlib import Path
 
 import app
 import cad
+import lifecycle
 import permissions
 import sessions
 
@@ -210,23 +211,11 @@ class CadTests(unittest.TestCase):
             edit = app.history.entries(c, self.part)[0]
             self.assertEqual(edit['details']['changes'], {'exclude_from_bom': [0, 1]})
             for part in (new, copy):
-                self.assertEqual(app.lifecycle.part(c, part)['exclude_from_bom'], 1)
+                self.assertEqual(lifecycle.part(c, part)['exclude_from_bom'], 1)
         self.act(action='prefix', id=2, code='MEC', description='Mechanical', exclude_from_bom='0')
         later = self.act(action='part', prefix_id=2, description='Standoff')['id']
         with app.connect() as c:
-            self.assertEqual(app.lifecycle.part(c, later)['exclude_from_bom'], 0)
-
-    def test_exclude_from_bom_upgrade_includes_existing_parts(self):
-        with app.connect() as c:
-            for table in ('parts', 'part_prefixes'):
-                c.execute(f'ALTER TABLE {table} DROP COLUMN exclude_from_bom')
-            c.execute('PRAGMA user_version=10')
-        app.init()
-        with app.connect() as c:
-            self.assertGreaterEqual(c.execute('PRAGMA user_version').fetchone()[0], 11)
-            for table in ('parts', 'part_prefixes'):
-                rows = c.execute(f'SELECT exclude_from_bom FROM {table}').fetchall()
-                self.assertEqual([r[0] for r in rows], [0])
+            self.assertEqual(lifecycle.part(c, later)['exclude_from_bom'], 0)
 
     def test_reference_and_value_are_the_visible_fields(self):
         mid = self.mapping()['id']

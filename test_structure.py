@@ -26,8 +26,8 @@ class StructureTests(unittest.TestCase):
 
     def test_nested_totals_where_used_and_supplier(self):
         leaf = self.act(action='part', prefix_id=1, supplier='JLCPCB', sku='C123')['id']
-        sub = self.act(action='part', prefix_id=1, part_type='assembly')['id']
-        top = self.act(action='part', prefix_id=1, part_type='assembly')['id']
+        sub = self.act(action='part', prefix_id=1)['id']
+        top = self.act(action='part', prefix_id=1)['id']
         sb = self.act(action='assembly_bom', id=sub)['id']
         tb = self.act(action='assembly_bom', id=top)['id']
         self.act(action='line', bom_id=sb, part_id=leaf, quantity=3)
@@ -112,7 +112,7 @@ class StructureTests(unittest.TestCase):
     def test_all_revisions_and_empty_assembly(self):
         leaf = self.act(action='part', prefix_id=1)['id']
         new = self.act(action='revision', id=leaf)['id']
-        assembly = self.act(action='part', prefix_id=1, part_type='assembly')['id']
+        assembly = self.act(action='part', prefix_id=1)['id']
         with app.connect() as c:
             self.assertEqual(structure.explode(c, assembly, 1)['flat'][0]['required'], '1')
         b = self.act(action='assembly_bom', id=assembly)['id']

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **CEMs and assembly exports** (schema 13, see EXPORTS.md). Administrators add contract
+  manufacturers (CEMs) under **CEMs**, each with an export script in Starlark (a small
+  Python-like language with no file or network access), kept as numbered versions and tested
+  on an assembly before saving. Assemblies list the CEMs that can build them; **Export…**
+  checks the BOM against the position file, previews the files and downloads a zip, recorded
+  in the change history with the script version and file checksums. Includes a JLCPCB script
+  (BOM and CPL in JLCPCB's format, plus the Gerbers). New `POST /api/export`, `GET /api/cem`
+  and actions `cem`, `cem_script`, `cem_link`, `cem_unlink`, `attachment_kind`.
+  The Docker image now installs `starlark-pyo3`.
+- **Supplier entries can be edited** (web: **Edit**; API: `offer` with `id`), logged and
+  undoable as `supplier_changed`. An entry can be linked to a CEM, with rotation and X/Y
+  placement corrections for that CEM, notes, and a preferred flag.
+- **New revisions copy supplier entries**, with their CEM corrections (they used to start with
+  none).
+- **Database upgrades from schema 12 only.** A new database is created whole from `schema.py`;
+  the upgrades for schemas 2–11, legacy BOMs (BOMs not owned by a part) and parts without a
+  prefix are removed. Upgrade older databases with an earlier release first. The `bom` action,
+  `legacy_id` on `assembly_bom`, `legacy` in `GET /api/where-used`, and the `unassigned` KiCad
+  category are gone.
+- **File types**: each attachment can be marked Datasheet, Schematic, Gerbers, Position file or
+  Assembly drawing (on upload, or afterwards while the part is a draft).
 - **Drafter rules revised.** A Drafter works on its own drafts and on drafts an Editor or
   Administrator opens to drafters (new *Allow drafters to edit this part while it is in Draft*
   checkbox, `agent_edit`). It can create new revisions and duplicates of any part. It can no

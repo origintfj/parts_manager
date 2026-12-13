@@ -4,7 +4,7 @@
 // The part and BOM views are built in layers, each wrapping the previous one and
 // adding sections to the dialog:
 //   part details: baseShowPart -> lifecycleShowPart -> inventoryShowPart -> cadShowPart
-//                 -> showPart (change history)
+//                 -> cemShowPart (CEMs and exports) -> showPart (change history)
 //   BOM details:  baseShowBom -> lifecycleShowBom -> showBom
 //   list views:   baseRender -> render;  part form: baseEditPart -> editPart
 // Call the outermost function (showPart, showBom, render, editPart).
@@ -45,8 +45,12 @@ function describeChange(e) {
       'Draft deleted' + (d.attachments?.length ? ' with files ' + d.attachments.join(', ') : ''),
     supplier_added: `Supplier added: ${d.supplier} ${d.sku || ''}`,
     supplier_removed: `Supplier removed: ${d.supplier} ${d.sku || ''}`,
+    supplier_changed: `Supplier ${d.supplier} ${d.sku || ''} — ` + diff(d.changes),
+    cem_linked: 'CEM added: ' + d.cem,
+    cem_unlinked: 'CEM removed: ' + d.cem,
+    exported: `Exported for ${d.cem} (script version ${d.version}): ${(d.files || []).map((f) => f.path).join(', ')}`,
+    attachment_kind: `File ${d.name} — ` + diff(d.changes),
     bom_created: 'BOM created',
-    bom_assigned: 'Legacy BOM assigned: ' + d.bom,
     bom_cleared: 'BOM lines cleared (' + d.reason + ')',
     bom_line_added: `BOM line added: ${d.part} × ${d.quantity}${d.refs ? ' (' + d.refs + ')' : ''}`,
     bom_line_changed: `BOM line ${d.part} — ` + diff(d.changes),
@@ -93,6 +97,34 @@ function table(headers, body) {
 function field(label, name, value = '', type = 'text', required = false) {
   return `<label class="field">${label}<input name="${name}" type="${type}" value="${esc(value)}" ${required ? 'required' : ''} ${type === 'number' ? 'step="1"' : ''}></label>`;
 }
+function decimal(label, name, value = 0) {
+  return `<label class="field">${label}<input name="${name}" type="number" step="any" value="${esc(value)}"></label>`;
+}
+// Attachment types (cems.ATTACHMENT_KINDS); CEM exports read the position file and Gerbers.
+const KINDS = {
+  '': 'Other',
+  datasheet: 'Datasheet',
+  schematic: 'Schematic',
+  gerbers: 'Gerbers',
+  position: 'Position file',
+  drawing: 'Assembly drawing',
+};
+function kindOptions(kind) {
+  return Object.entries(KINDS)
+    .map(([k, l]) => `<option value="${k}" ${k === (kind || '') ? 'selected' : ''}>${l}</option>`)
+    .join('');
+}
+// The CEM column of a supplier entry: its CEM and placement corrections.
+function offerCem(o) {
+  if (!o.cem_id) return '—';
+  const cem = state.cems.find((c) => c.id === o.cem_id),
+    corrections = [
+      o.rot_offset ? `rotation ${o.rot_offset}°` : '',
+      o.x_offset ? `X ${o.x_offset} mm` : '',
+      o.y_offset ? `Y ${o.y_offset} mm` : '',
+    ].filter(Boolean);
+  return `${esc(cem?.name || 'CEM ' + o.cem_id)}${o.preferred ? ' <span class="badge">Preferred</span>' : ''}<div class="muted">${corrections.length ? esc(corrections.join(' · ')) : 'No corrections'}</div>${o.notes ? `<div class="muted">${esc(o.notes)}</div>` : ''}`;
+}
 function area(label, name, value = '') {
   return `<label class="field wide">${label}<textarea name="${name}">${esc(value)}</textarea></label>`;
 }
@@ -136,9 +168,9 @@ function baseRender() {
   $('#signed-in-user').textContent = state.me.username + ' · ' + state.me.role;
   $('#nav-users').hidden = !isAdmin();
   $('#nav-prefixes').hidden = !isAdmin();
-  $('#section-label').textContent = view === 'parts' ? 'PARTS' : 'PROJECTS';
-  $('#title').textContent = view === 'parts' ? 'Parts catalogue' : 'Project BOMs';
-  $('#create').textContent = view === 'parts' ? '+ Add part' : '+ New BOM';
+  $('#section-label').textContent = 'PARTS';
+  $('#title').textContent = 'Parts catalogue';
+  $('#create').textContent = '+ Add part';
   $('#nav-parts').classList.toggle('active', view === 'parts');
   $('#nav-boms').classList.toggle('active', view === 'boms');
   $('.toolbar').hidden = view !== 'parts';
@@ -151,25 +183,18 @@ function baseRender() {
     .join('');
   $('#nav-prefixes').classList.toggle('active', view === 'prefixes');
   $('#nav-users').classList.toggle('active', view === 'users');
+  $('#nav-cems').hidden = !isAdmin();
+  $('#nav-cems').classList.toggle('active', view === 'cems');
+  if (view === 'cems') {
+    renderCems();
+    return;
+  }
   if (view === 'users' || view === 'prefixes') {
     renderAdmin();
     return;
   }
   $('#create').hidden = state.me.role === 'viewer';
-  if (view === 'boms') {
-    $('#content').innerHTML = state.boms.length
-      ? table(
-          ['Project', 'Notes', ''],
-          state.boms
-            .map(
-              (b) =>
-                `<tr><td><button class="part-link" data-bom="${b.id}">${esc(b.name)}</button></td><td>${esc(b.notes)}</td><td>View BOM →</td></tr>`
-            )
-            .join('')
-        )
-      : '<div class="empty"><h2>Your projects start here</h2><p>Create a BOM to compare the components you need with available stock.</p></div>';
-    return;
-  }
+  if (view === 'boms') return; // Drawn by render().
   const q = $('#search').value.toLowerCase(),
     filtered = state.parts.filter(
       (p) =>
@@ -224,25 +249,54 @@ async function baseShowPart(id) {
   if (!p) return;
   open(
     p.ipn,
-    `<div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button>${p.prefix_id ? '<button id="new-revision">New revision</button>' : ''}</div></div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}<h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td><button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label></div><div class="actions"><button type="submit">Add supplier</button></div></form><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file"><a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><button type="submit">Upload</button></form><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username) || 'Legacy / unknown'}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}`
+    `<div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}<h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file"><a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}`
   );
-  if ($('#new-revision'))
-    $('#new-revision').onclick = () =>
-      guard(async () => {
-        if (
-          !confirm(
-            'Create a new revision? The new revision starts in Draft with zero stock and a copy of this BOM and its CAD mappings. Existing BOM references remain unchanged.'
-          )
+  $('#new-revision').onclick = () =>
+    guard(async () => {
+      if (
+        !confirm(
+          'Create a new revision? The new revision starts in Draft with zero stock and a copy of this BOM, its CAD mappings, supplier entries and files. Existing BOM references remain unchanged.'
         )
-          return;
-        const r = await save({ action: 'revision', id });
-        await refresh();
-        await showPart(r.id);
-      });
+      )
+        return;
+      const r = await save({ action: 'revision', id });
+      await refresh();
+      await showPart(r.id);
+    });
   $('#duplicate-part').onclick = () => duplicatePart(id);
   $('#edit-part').onclick = () => editPart(id);
   bindForm('#stock-form', { action: 'stock', part_id: id }, () => showPart(id));
   bindForm('#offer-form', { action: 'offer', part_id: id }, () => showPart(id));
+  document.querySelectorAll('[data-edit-offer]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const o = d.offers.find((x) => x.id === Number(b.dataset.editOffer)),
+          form = $('#offer-form');
+        for (const k of ['id', 'supplier', 'sku', 'price', 'currency', 'url', 'notes'])
+          form.elements[k].value = o[k] ?? '';
+        form.elements.cem_id.value = o.cem_id ?? '';
+        for (const k of ['rot_offset', 'x_offset', 'y_offset']) form.elements[k].value = o[k];
+        form.querySelector('[name="preferred"][type="checkbox"]').checked = !!o.preferred;
+        form.querySelector('button[type="submit"]').textContent = 'Save supplier';
+        $('#cancel-offer').hidden = false;
+        form.scrollIntoView({ behavior: 'smooth' });
+      })
+  );
+  $('#cancel-offer').onclick = () => showPart(id);
+  // Choosing a CEM fills in a blank supplier name with the CEM's name.
+  $('#offer-form').elements.cem_id.onchange = (e) => {
+    const cem = state.cems.find((c) => c.id === Number(e.target.value)),
+      supplier = $('#offer-form').elements.supplier;
+    if (cem && !supplier.value.trim()) supplier.value = cem.name;
+  };
+  document.querySelectorAll('[data-kind-file]').forEach(
+    (s) =>
+      (s.onchange = () =>
+        guard(async () => {
+          await save({ action: 'attachment_kind', id: Number(s.dataset.kindFile), kind: s.value });
+          toast('File type saved');
+        }))
+  );
   document.querySelectorAll('[data-remove-offer]').forEach(
     (b) =>
       (b.onclick = () =>
@@ -261,7 +315,9 @@ async function baseShowPart(id) {
   for (const [selector, what] of Object.entries(hide))
     if ($(selector) && !can(p, what)) $(selector).hidden = true;
   if (!can(p, 'suppliers'))
-    document.querySelectorAll('[data-remove-offer]').forEach((x) => (x.hidden = true));
+    document
+      .querySelectorAll('[data-remove-offer],[data-edit-offer]')
+      .forEach((x) => (x.hidden = true));
   const fileAction = (action, question) => (b) =>
     (b.onclick = () =>
       guard(async () => {
@@ -287,7 +343,8 @@ async function baseShowPart(id) {
       if (f.size === 0) throw Error('This file is empty.');
       b.disabled = true;
       try {
-        await api('/api/upload?part_id=' + id + '&name=' + encodeURIComponent(f.name), {
+        const kind = encodeURIComponent(e.target.kind.value);
+        await api(`/api/upload?part_id=${id}&kind=${kind}&name=${encodeURIComponent(f.name)}`, {
           method: 'POST',
           headers: { 'X-Parts-Request': '1' },
           body: f,
@@ -298,13 +355,6 @@ async function baseShowPart(id) {
         b.disabled = false;
       }
     });
-}
-function newBom() {
-  open(
-    'New project BOM',
-    `<form id="bom-form"><div class="grid">${field('Project name', 'name', '', 'text', true)}${area('Notes', 'notes')}</div><div class="actions"><button class="primary" type="submit">Create BOM</button></div></form>`
-  );
-  bindForm('#bom-form', { action: 'bom' }, (r) => showBom(r.id));
 }
 async function baseShowBom(id) {
   const b = state.boms.find((x) => x.id === Number(id)),
@@ -384,7 +434,7 @@ $('#create').onclick = () =>
       ? editUser()
       : view === 'prefixes'
         ? editPrefix()
-        : newBom();
+        : editCem();
 $('#nav-parts').onclick = () => {
   view = 'parts';
   render();
@@ -560,22 +610,17 @@ function render() {
   $('#title').textContent = 'Parts with BOMs';
   $('#create').hidden = true;
   const assemblies = state.parts.filter(isAssembly);
-  const legacy = state.boms.filter((b) => !b.assembly_id);
-  $('#content').innerHTML =
-    (assemblies.length
-      ? table(
-          ['Assembly revision', 'Description', 'Lifecycle', 'BOM'],
-          assemblies
-            .map((p) => {
-              const b = state.boms.find((x) => x.assembly_id === p.id);
-              return `<tr><td><button class="part-link" data-part="${p.id}">${esc(p.ipn)}</button></td><td>${esc(p.description)}</td><td>${esc(p.lifecycle)}</td><td>${b ? `<button data-bom="${b.id}">Open BOM</button>` : 'Create from part details'}</td></tr>`;
-            })
-            .join('')
-        )
-      : '<div class="empty"><h2>No BOMs yet</h2><p>Open any draft part to add a BOM. Parts without BOM lines are terminal items.</p></div>') +
-    (legacy.length
-      ? `<h3>Unassigned legacy BOMs</h3><p class="muted">These records are preserved. Assign them from a draft part’s part details.</p>${table(['BOM', ''], legacy.map((b) => `<tr><td>${esc(b.name)}</td><td><button data-bom="${b.id}">View</button></td></tr>`).join(''))}`
-      : '');
+  $('#content').innerHTML = assemblies.length
+    ? table(
+        ['Assembly revision', 'Description', 'Lifecycle', 'BOM'],
+        assemblies
+          .map((p) => {
+            const b = state.boms.find((x) => x.assembly_id === p.id);
+            return `<tr><td><button class="part-link" data-part="${p.id}">${esc(p.ipn)}</button></td><td>${esc(p.description)}</td><td>${esc(p.lifecycle)}</td><td>${b ? `<button data-bom="${b.id}">Open BOM</button>` : 'Create from part details'}</td></tr>`;
+          })
+          .join('')
+      )
+    : '<div class="empty"><h2>No BOMs yet</h2><p>Open any draft part to add a BOM. Parts without BOM lines are terminal items.</p></div>';
 }
 async function lifecycleShowPart(id) {
   await baseShowPart(id);
@@ -622,29 +667,25 @@ async function lifecycleShowPart(id) {
         toast(p.ipn + ' deleted');
       });
   if (p) {
-    const b = state.boms.find((x) => x.assembly_id === p.id),
-      legacy = state.boms.filter((x) => !x.assembly_id);
+    const b = state.boms.find((x) => x.assembly_id === p.id);
     const section = document.createElement('section');
-    section.innerHTML = `<h3>BOM</h3>${b ? '<button id="open-assembly-bom" class="primary">Open BOM</button>' : writable ? `<button id="create-assembly-bom">Create BOM</button>${legacy.length ? `<label class="field">Or assign a legacy BOM<select id="legacy-choice">${legacy.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><button id="assign-legacy">Assign selected BOM</button>` : ''}` : '<p class="muted">No BOM. Create a draft revision to add one.</p>'}`;
+    section.innerHTML = `<h3>BOM</h3>${b ? '<button id="open-assembly-bom" class="primary">Open BOM</button>' : writable ? '<button id="create-assembly-bom">Create BOM</button>' : '<p class="muted">No BOM. Create a draft revision to add one.</p>'}`;
     panel.after(section);
     if (b) $('#open-assembly-bom').onclick = () => guard(() => showBom(b.id));
-    const create = (legacy_id) =>
-      guard(async () => {
-        const r = await save({ action: 'assembly_bom', id, ...(legacy_id ? { legacy_id } : {}) });
-        await refresh();
-        await showBom(r.id);
-      });
-    if ($('#create-assembly-bom')) $('#create-assembly-bom').onclick = () => create();
-    if ($('#assign-legacy')) $('#assign-legacy').onclick = () => create($('#legacy-choice').value);
+    if ($('#create-assembly-bom'))
+      $('#create-assembly-bom').onclick = () =>
+        guard(async () => {
+          const r = await save({ action: 'assembly_bom', id });
+          await refresh();
+          await showBom(r.id);
+        });
   }
 }
 async function lifecycleShowBom(id) {
   await baseShowBom(id);
   const b = state.boms.find((x) => x.id === Number(id)),
     p = state.parts.find((x) => x.id === b.assembly_id);
-  $('#dialog-title').textContent = p
-    ? `${p.ipn} · BOM · ${p.lifecycle}`
-    : `${b.name} · Unassigned legacy BOM`;
+  $('#dialog-title').textContent = `${p.ipn} · BOM · ${p.lifecycle}`;
   const locked = !can(p, 'edit');
   const lock = () => {
     if (locked) {
@@ -717,7 +758,7 @@ async function inventoryShowPart(id) {
         (x) => section.querySelector('#where-indirect').checked || x.depth === 1
       );
       target.innerHTML =
-        (rows.length
+        rows.length
           ? table(
               ['Assembly', 'Lifecycle', 'Quantity per assembly', 'Path'],
               rows
@@ -727,19 +768,7 @@ async function inventoryShowPart(id) {
                 )
                 .join('')
             )
-          : '<p class="muted">No matching assembly uses.</p>') +
-        (d.legacy.length
-          ? '<h4>Unassigned legacy BOM references</h4>' +
-            table(
-              ['BOM', 'Quantity', 'References'],
-              d.legacy
-                .map(
-                  (x) =>
-                    `<tr><td>${esc(x.name)}</td><td>${x.quantity}</td><td>${esc(x.refs)}</td></tr>`
-                )
-                .join('')
-            )
-          : '');
+          : '<p class="muted">No matching assembly uses.</p>';
       target
         .querySelectorAll('[data-open-part]')
         .forEach((b) => (b.onclick = () => guard(() => showPart(Number(b.dataset.openPart)))));
@@ -951,7 +980,7 @@ $('#import-parts').onclick = () => importCSV('parts');
 
 // CAD records belong to the exact revision, just as BOM contents do.
 async function showPart(id) {
-  await cadShowPart(id);
+  await cemShowPart(id);
   const { history } = partDetail;
   const section = document.createElement('section');
   section.innerHTML =
@@ -1196,3 +1225,163 @@ function duplicatePart(sourceId) {
     showPart(Number(r.id))
   );
 }
+
+// Contract electronic manufacturers (CEMs) an assembly may be built by, each with an
+// Export button that runs the CEM's script (exports.py) on the assembly's BOM and
+// position file. Shown for parts with a BOM or with CEMs already listed.
+async function cemShowPart(id) {
+  await cadShowPart(id);
+  const p = state.parts.find((x) => x.id === Number(id));
+  if (!p || (!isAssembly(p) && !partDetail.cems.length)) return;
+  const linked = partDetail.cems,
+    available = state.cems.filter((c) => c.active && !linked.some((l) => l.id === c.id)),
+    editable = can(p, 'suppliers');
+  const section = document.createElement('section');
+  section.innerHTML =
+    '<h3>Assembly exports</h3><p class="muted">The CEMs (contract manufacturers) that can build this assembly. Export checks the BOM against the file marked as the position file, then produces the files in that CEM’s format.</p>' +
+    (linked.length
+      ? table(
+          ['CEM', 'Script', ''],
+          linked
+            .map((l) => {
+              const c = state.cems.find((x) => x.id === l.id);
+              return `<tr><td>${esc(l.name)}${l.active ? '' : ' <span class="badge">Inactive</span>'}</td><td>${c?.version ? 'Version ' + c.version : '<span class="muted">No script yet</span>'}</td><td><button class="primary" data-export-cem="${l.id}">Export…</button>${editable ? ` <button data-unlink-cem="${l.id}">Remove</button>` : ''}</td></tr>`;
+            })
+            .join('')
+        )
+      : '<p class="muted">No CEMs listed yet.</p>') +
+    (editable && available.length
+      ? `<div class="inline"><label class="field">Add a CEM<select id="cem-choice">${available.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><button id="link-cem">Add CEM</button></div>`
+      : '');
+  $('#dialog-body').append(section);
+  section.querySelectorAll('[data-export-cem]').forEach(
+    (b) => (b.onclick = () => guard(() => exportFor(p, Number(b.dataset.exportCem))))
+  );
+  section.querySelectorAll('[data-unlink-cem]').forEach(
+    (b) =>
+      (b.onclick = () =>
+        guard(async () => {
+          await save({ action: 'cem_unlink', part_id: p.id, cem_id: Number(b.dataset.unlinkCem) });
+          await showPart(id);
+        }))
+  );
+  if ($('#link-cem'))
+    $('#link-cem').onclick = () =>
+      guard(async () => {
+        await save({ action: 'cem_link', part_id: p.id, cem_id: Number($('#cem-choice').value) });
+        await showPart(id);
+      });
+}
+function postExport(body) {
+  return fetch('/api/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Parts-Request': '1' },
+    body: JSON.stringify(body),
+  });
+}
+// The result of a preview: problems that stop the export, or the report and the files
+// with the start of each text file.
+function exportResult(r) {
+  if (r.problems)
+    return `<p class="callout warn">The export cannot run yet. Fix these, then try again:</p><ul>${r.problems.map((x) => `<li><pre class="code">${esc(x)}</pre></li>`).join('')}</ul>`;
+  return `${r.report.length ? `<h3>Report</h3><ul>${r.report.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<h3>Files in ${esc(r.name)}</h3>${r.files.map((f) => `<details><summary><span class="mono">${esc(f.path)}</span> <span class="muted">${f.size.toLocaleString()} bytes</span></summary>${f.preview === null ? '<p class="muted">Not text, or a zip: download to see it.</p>' : `<pre class="code">${esc(f.preview)}</pre>`}</details>`).join('')}`;
+}
+async function preview(body) {
+  const r = await postExport({ ...body, preview: true });
+  if (r.status === 401) location.replace('/login');
+  const d = await r.json();
+  if (!r.ok && !d.problems) throw Error(d.error || 'Export failed');
+  return d;
+}
+async function exportFor(p, cemId) {
+  const cem = state.cems.find((c) => c.id === cemId),
+    body = { part: p.ipn, cem_id: cemId },
+    result = await preview(body);
+  open(
+    `Export ${p.ipn} for ${cem.name}`,
+    `${exportResult(result)}<div class="actions"><button type="button" id="back-to-part">Back to part</button>${result.problems ? '' : '<button type="button" class="primary" id="download-export">Download zip</button>'}</div><p class="muted">Downloads are recorded in the part’s change history, with the script version and a checksum of each file.</p>`
+  );
+  $('#back-to-part').onclick = () => guard(() => showPart(p.id));
+  if ($('#download-export'))
+    $('#download-export').onclick = () =>
+      guard(async () => {
+        const r = await postExport(body);
+        if (!r.ok) throw Error((await r.json()).error || 'Export failed');
+        const url = URL.createObjectURL(await r.blob()),
+          a = document.createElement('a');
+        a.href = url;
+        a.download = result.name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('Export downloaded');
+      });
+}
+
+// Administration: CEMs and their export scripts.
+function renderCems() {
+  $('#title').textContent = 'CEMs';
+  $('#section-label').textContent = 'ADMINISTRATION';
+  $('#create').hidden = false;
+  $('#create').textContent = '+ Add CEM';
+  $('#content').innerHTML = state.cems.length
+    ? table(
+        ['CEM', 'Export script', 'Notes', 'Status'],
+        state.cems
+          .map(
+            (c) =>
+              `<tr><td><button class="part-link" data-cem="${c.id}">${esc(c.name)}</button></td><td>${c.version ? 'Version ' + c.version : '<span class="muted">None yet</span>'}</td><td>${esc(c.notes)}</td><td>${c.active ? 'Active' : 'Inactive'}</td></tr>`
+          )
+          .join('')
+      )
+    : '<div class="empty"><h2>No CEMs yet</h2><p>Add the contract manufacturers that assemble your boards, such as JLCPCB, with a script for each one’s BOM and placement files.</p></div>';
+  $('#content')
+    .querySelectorAll('[data-cem]')
+    .forEach((b) => (b.onclick = () => guard(() => editCem(Number(b.dataset.cem)))));
+}
+async function editCem(id) {
+  const c = id ? await api('/api/cem?id=' + id) : { active: 1, versions: [], source: '' },
+    assemblies = state.parts.filter(isAssembly);
+  open(
+    id ? 'CEM: ' + c.name : 'Add CEM',
+    `<form id="cem-form"><div class="grid">${field('Name (e.g. JLCPCB)', 'name', c.name, 'text', true)}${selectField(
+      'Status',
+      'active',
+      [
+        [1, 'Active'],
+        [0, 'Inactive'],
+      ],
+      c.active
+    )}${area('Notes', 'notes', c.notes)}</div><div class="actions"><button type="submit" class="primary">Save CEM</button></div></form>` +
+      (id
+        ? `<h3>Export script</h3><p class="muted">A Starlark script (a small, Python-like language that can only compute: it cannot read files or reach the network) defining <code>export(data)</code>. See EXPORTS.md. Saving keeps every earlier version.</p><textarea id="cem-source" class="code-editor" spellcheck="false">${esc(c.source)}</textarea><div class="inline"><label class="field">Load from a file<input type="file" id="cem-file" accept=".star,.py,.txt"></label></div><div class="inline"><label class="field">Test on an assembly<select id="cem-test-part">${assemblies.map((p) => `<option value="${esc(p.ipn)}">${esc(p.ipn)} — ${esc(p.description)}</option>`).join('')}</select></label><button type="button" id="cem-test">Test script</button><button type="button" class="primary" id="cem-save-script">Save as version ${(c.versions[0]?.version || 0) + 1}</button></div><div id="cem-test-result"></div><h3>Versions</h3>${c.versions.length ? table(['Version', 'Saved (UTC)', 'By'], c.versions.map((v) => `<tr><td>${v.version}</td><td>${esc(v.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(v.username) || '—'}</td></tr>`).join('')) : '<p class="muted">No script saved yet.</p>'}`
+        : '')
+  );
+  bindForm('#cem-form', { action: 'cem', ...(id ? { id } : {}) }, (r) => editCem(r.id));
+  if (!id) return;
+  $('#cem-file').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (f) $('#cem-source').value = await f.text();
+  };
+  $('#cem-test').onclick = () =>
+    guard(async () => {
+      if (!$('#cem-test-part').value) throw Error('Add a BOM to an assembly first.');
+      $('#cem-test-result').innerHTML = '<p class="muted">Running…</p>';
+      const r = await preview({
+        part: $('#cem-test-part').value,
+        cem_id: id,
+        source: $('#cem-source').value,
+      });
+      $('#cem-test-result').innerHTML = exportResult(r);
+    });
+  $('#cem-save-script').onclick = () =>
+    guard(async () => {
+      await save({ action: 'cem_script', cem_id: id, source: $('#cem-source').value });
+      await refresh();
+      await editCem(id);
+      toast('Script saved');
+    });
+}
+$('#nav-cems').onclick = () => {
+  view = 'cems';
+  render();
+};

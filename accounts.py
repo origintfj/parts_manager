@@ -51,121 +51,10 @@ def verify(password, encoded):
         return False
 
 
-def migrate(c, username, password):
-    version = c.execute('PRAGMA user_version').fetchone()[0]
-    if version >= 2:
-        return
-    # A single transaction makes upgrades atomic. Existing free-form IPNs remain
-    # valid legacy records; they are never silently renumbered or reinterpreted.
-    c.execute('BEGIN IMMEDIATE')
-    try:
-        if c.execute('PRAGMA user_version').fetchone()[0] >= 2:
-            c.rollback()
-            return
-        c.execute(
-            "CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','editor','viewer')), active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-        )
-        c.execute(
-            "CREATE TABLE part_prefixes(id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE CHECK(length(code)=3 AND code NOT GLOB '*[^A-Z]*'), description TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), next_number INTEGER NOT NULL DEFAULT 1 CHECK(next_number BETWEEN 1 AND 1000000))"
-        )
-        for definition in (
-            'prefix_id INTEGER REFERENCES part_prefixes(id)',
-            'part_number INTEGER CHECK(part_number BETWEEN 1 AND 999999)',
-            'revision INTEGER CHECK(revision BETWEEN 1 AND 99)',
-        ):
-            c.execute('ALTER TABLE parts ADD COLUMN ' + definition)
-        c.execute(
-            'CREATE UNIQUE INDEX parts_number_revision ON parts(prefix_id,part_number,revision)'
-        )
-        c.execute('ALTER TABLE movements ADD COLUMN user_id INTEGER REFERENCES users(id)')
-        c.execute(
-            "INSERT INTO users(username,password_hash,role) VALUES (?,?,'admin')",
-            (valid_username(username), password_hash(password)),
-        )
-        c.execute('PRAGMA user_version=2')
-        c.commit()
-    except Exception:
-        c.rollback()
-        raise
-
-
 # superadmin: everything, including parts in any lifecycle state; admin: everything
 # else; editor: all parts; drafter: create parts and change only their own, never
 # release or obsolete; viewer: read only.
 ROLES = ('superadmin', 'admin', 'editor', 'drafter', 'viewer')
-
-
-def migrate_drafter(c):
-    """Schema 8: allow the drafter role and record who created each part.
-
-    SQLite cannot change a CHECK constraint, so the users table is rebuilt with
-    the same columns, IDs and data. Existing parts get no creator (NULL).
-    """
-    if c.execute('PRAGMA user_version').fetchone()[0] >= 8:
-        return
-    if c.in_transaction:
-        c.commit()  # PRAGMA foreign_keys has no effect inside a transaction.
-    c.execute('PRAGMA foreign_keys=OFF')
-    c.execute('BEGIN IMMEDIATE')
-    try:
-        sql = c.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
-        ).fetchone()[0]
-        old_check = "CHECK(role IN ('admin','editor','viewer'))"
-        if old_check not in sql:
-            raise ValueError('Unexpected users table schema; migration to version 8 stopped.')
-        sql = sql.replace('CREATE TABLE users', 'CREATE TABLE users_new', 1)
-        sql = sql.replace(old_check, "CHECK(role IN ('admin','editor','drafter','viewer'))")
-        c.execute(sql)
-        c.execute('INSERT INTO users_new SELECT * FROM users')
-        c.execute('DROP TABLE users')
-        c.execute('ALTER TABLE users_new RENAME TO users')
-        c.execute('ALTER TABLE parts ADD COLUMN created_by INTEGER REFERENCES users(id)')
-        if c.execute('PRAGMA foreign_key_check').fetchone():
-            raise ValueError('Migration foreign-key check failed.')
-        c.execute('PRAGMA user_version=8')
-        c.commit()
-    except Exception:
-        c.rollback()
-        raise
-    finally:
-        c.execute('PRAGMA foreign_keys=ON')
-
-
-def migrate_superadmin(c):
-    """Schema 12: allow the superadmin role. Rebuilds users as in migrate_drafter."""
-    if c.execute('PRAGMA user_version').fetchone()[0] >= 12:
-        return
-    if c.in_transaction:
-        c.commit()  # PRAGMA foreign_keys has no effect inside a transaction.
-    c.execute('PRAGMA foreign_keys=OFF')
-    c.execute('BEGIN IMMEDIATE')
-    try:
-        sql = c.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
-        ).fetchone()[0]
-        old_check = "CHECK(role IN ('admin','editor','drafter','viewer'))"
-        if old_check in sql:
-            # The schema 8 rebuild renamed the table, so SQLite stores its name quoted.
-            sql = re.sub(r'CREATE TABLE "?users"?', 'CREATE TABLE users_new', sql, count=1)
-            sql = sql.replace(
-                old_check, "CHECK(role IN ('superadmin','admin','editor','drafter','viewer'))"
-            )
-            c.execute(sql)
-            c.execute('INSERT INTO users_new SELECT * FROM users')
-            c.execute('DROP TABLE users')
-            c.execute('ALTER TABLE users_new RENAME TO users')
-        elif "'superadmin'" not in sql:
-            raise ValueError('Unexpected users table schema; migration to version 12 stopped.')
-        if c.execute('PRAGMA foreign_key_check').fetchone():
-            raise ValueError('Migration foreign-key check failed.')
-        c.execute('PRAGMA user_version=12')
-        c.commit()
-    except Exception:
-        c.rollback()
-        raise
-    finally:
-        c.execute('PRAGMA foreign_keys=ON')
 
 
 def make_superadmin(c, username):
@@ -309,7 +198,8 @@ def allocate(c, d):
     if not prefix:
         raise ValueError('Select an active prefix. An administrator must create one first.')
     number = prefix['next_number']
-    # Skip a legacy IPN collision without altering that existing record.
+    # Skip numbers already used, for example by a deleted draft (retired_ipns) of a deleted
+    # prefix that had the same code.
     while number <= 999999:
         ipn = f'{prefix["code"]}-{number:06d}-00'
         pattern = f'{prefix["code"]}-{number:06d}-%'

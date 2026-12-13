@@ -77,7 +77,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(
             json.loads(self.req('/api/state', cookie=reader)[2])['me']['username'], 'reader'
         )
-        self.assertEqual(self.req('/api/action', {'action': 'bom'}, reader)[0], 403)
+        self.assertEqual(self.req('/api/action', {'action': 'stock'}, reader)[0], 403)
         new = self.login(old=reader)
         self.assertEqual(self.req('/api/state', cookie=reader)[0], 401)
         self.assertEqual(

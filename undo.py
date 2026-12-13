@@ -12,12 +12,29 @@ import json
 import cad
 import permissions
 
+# Supplier entry fields (parts.OFFER_FIELDS; parts imports this module).
+OFFER_FIELDS = (
+    'supplier',
+    'sku',
+    'price',
+    'currency',
+    'url',
+    'cem_id',
+    'preferred',
+    'rot_offset',
+    'x_offset',
+    'y_offset',
+    'notes',
+)
 LATER = 'This has been changed again since. Undo the later change first.'
 # The permission (see permissions.allowed) needed to undo each kind of change.
 PERMISSION = {
     'edited': 'edit',
     'supplier_added': 'suppliers',
     'supplier_removed': 'suppliers',
+    'supplier_changed': 'suppliers',
+    'cem_linked': 'suppliers',
+    'cem_unlinked': 'suppliers',
     'bom_line_added': 'edit',
     'bom_line_changed': 'edit',
     'bom_line_removed': 'edit',
@@ -28,12 +45,13 @@ PERMISSION = {
     'attachment_added': 'delete_attachments',
     'attachment_deleted': 'restore_attachments',
     'attachment_restored': 'delete_attachments',
+    'attachment_kind': 'attach',
 }
 # Details an entry needs before it can be undone. Entries logged before undo
 # existed may lack them.
 REQUIRED = {
     'supplier_added': 'offer_id',
-    'supplier_removed': 'currency',
+    'supplier_removed': 'cem_id',
     'bom_cleared': 'lines',
     'cad_removed': 'symbol',
     'attachment_added': 'id',
@@ -113,8 +131,31 @@ def opposite(c, event, d, part):
             raise ValueError(LATER)
         return [{'action': 'remove_offer', 'id': d['offer_id']}]
     if event == 'supplier_removed':
-        fields = ('supplier', 'sku', 'price', 'currency', 'url')
-        return [{'action': 'offer', 'part_id': part['id'], **{k: d[k] for k in fields}}]
+        return [{'action': 'offer', 'part_id': part['id'], **{k: d[k] for k in OFFER_FIELDS}}]
+    if event == 'supplier_changed':
+        row = c.execute(
+            'SELECT * FROM offers WHERE id=? AND part_id=?', (d['offer_id'], part['id'])
+        ).fetchone()
+        if not unchanged(row, d['changes']):
+            raise ValueError(LATER)
+        values = {k: row[k] for k in OFFER_FIELDS}
+        values.update({k: v[0] for k, v in d['changes'].items()})
+        return [{'action': 'offer', 'part_id': part['id'], 'id': row['id'], **values}]
+    if event in ('cem_linked', 'cem_unlinked'):
+        linked = c.execute(
+            'SELECT 1 FROM part_cems WHERE part_id=? AND cem_id=?', (part['id'], d['cem_id'])
+        ).fetchone()
+        if bool(linked) != (event == 'cem_linked'):
+            raise ValueError(LATER)
+        action = 'cem_unlink' if event == 'cem_linked' else 'cem_link'
+        return [{'action': action, 'part_id': part['id'], 'cem_id': d['cem_id']}]
+    if event == 'attachment_kind':
+        row = c.execute(
+            'SELECT * FROM attachments WHERE id=? AND part_id=?', (d['id'], part['id'])
+        ).fetchone()
+        if not unchanged(row, d['changes']):
+            raise ValueError(LATER)
+        return [{'action': 'attachment_kind', 'id': d['id'], 'kind': d['changes']['kind'][0]}]
     if event == 'bom_line_added':
         line = bom_line(c, part, d['part'])
         if not line or (line['quantity'], line['refs']) != (d['quantity'], d['refs']):

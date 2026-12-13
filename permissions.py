@@ -153,14 +153,12 @@ def require(c, user, part_id, permission):
     """Raise PermissionError unless `user` has `permission` on the part."""
     if user is None:
         return
-    if part_id is None:
-        # Not tied to a part (for example a legacy BOM); the handler decides.
-        if user['role'] == 'drafter':
-            raise PermissionError('Drafters cannot do this. Ask an editor or administrator.')
-        return
-    part = c.execute('SELECT * FROM parts WHERE id=?', (int(part_id),)).fetchone()
+    part = (
+        part_id is not None
+        and c.execute('SELECT * FROM parts WHERE id=?', (int(part_id),)).fetchone()
+    )
     if not part:
-        return  # The handler reports "Part not found".
+        return  # The handler reports that the part (or its BOM, file…) was not found.
     if allowed(user, part)[permission]:
         return
     if permission in HANDLER_LOCKS and not unlocked(user, part):
