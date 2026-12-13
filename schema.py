@@ -1,14 +1,13 @@
 """The database schema: created whole for a new database, or upgraded from the previous version.
 
-PRAGMA user_version records the schema version. Only the previous version can be upgraded;
-an older database must first be upgraded by an older release of the Parts Manager.
+PRAGMA user_version records the schema version. A release upgrades only the versions in
+UPGRADES; an older database must first be upgraded by an older release of the Parts Manager.
 """
 
 import accounts
-import cems
 
 VERSION = 13
-OLDEST = 12  # The oldest version this release upgrades (see UPGRADES).
+OLDEST = 13  # The oldest version this release upgrades (see UPGRADES).
 
 SCHEMA = """
 CREATE TABLE users (
@@ -117,8 +116,9 @@ CREATE TABLE cad_mappings (
 CREATE UNIQUE INDEX cad_default ON cad_mappings(part_id) WHERE is_default=1;
 """
 
-# Upgrades from each version to the next: version -> function(connection).
-UPGRADES = {12: cems.migrate}
+# Upgrades from each version to the next: version -> function(connection). Empty while
+# every database is at VERSION.
+UPGRADES = {}
 
 
 def init(c, username, password):

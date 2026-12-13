@@ -149,12 +149,12 @@ class ExportTests(unittest.TestCase):
             columns = {r[1] for r in c.execute('PRAGMA table_info(offers)')}
         self.assertTrue({'cem_id', 'preferred', 'rot_offset', 'x_offset', 'y_offset'} <= columns)
 
-    def test_databases_older_than_schema_12_are_refused(self):
+    def test_databases_older_than_schema_13_are_refused(self):
         with app.connect() as c:
-            c.execute('PRAGMA user_version=11')
+            c.execute('PRAGMA user_version=12')
         with self.assertRaises(SystemExit) as e:
             app.init()
-        self.assertIn('upgrades only from version 12', str(e.exception))
+        self.assertIn('upgrades only from version 13', str(e.exception))
 
     def test_jlc_export(self):
         status, data = self.export()

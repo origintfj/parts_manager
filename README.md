@@ -479,7 +479,7 @@ the app.
 | File              | Purpose                                                                 |
 | ----------------- | ----------------------------------------------------------------------- |
 | `app.py`          | Entry point: configuration, database setup, HTTP routes                 |
-| `schema.py`       | The database schema, and the upgrade from the previous version          |
+| `schema.py`       | The database schema, and upgrades from earlier versions (`UPGRADES`)    |
 | `parts.py`        | Part, stock, supplier and BOM-line actions; dispatches all `/api/action` requests |
 | `accounts.py`     | Users, roles, password policy and hashing, prefixes and number allocation |
 | `sessions.py`     | Browser sign-in sessions (cookie tokens, stored hashed)                 |
@@ -491,7 +491,7 @@ the app.
 | `permissions.py`  | Who may do what to a part; used to enforce the rules and to report them |
 | `history.py`      | Change log                                                              |
 | `undo.py`         | Undo one change-log entry on a draft by applying the opposite action    |
-| `cems.py`         | CEMs, their export script versions and the assemblies they build (and the schema 13 upgrade) |
+| `cems.py`         | CEMs, their export script versions and the assemblies they build        |
 | `exports.py`      | CEM exports: gathering and checking the data, running the script, building the zip |
 | `sandbox.py`      | Runs one export script in its own process, with time and memory limits  |
 | `cem_scripts/`    | Example export scripts (JLCPCB), uploaded through the web app            |

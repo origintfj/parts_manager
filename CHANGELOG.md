@@ -16,9 +16,9 @@
   placement corrections for that CEM, notes, and a preferred flag.
 - **New revisions copy supplier entries**, with their CEM corrections (they used to start with
   none).
-- **Database upgrades from schema 12 only.** A new database is created whole from `schema.py`;
-  the upgrades for schemas 2–11, legacy BOMs (BOMs not owned by a part) and parts without a
-  prefix are removed. Upgrade older databases with an earlier release first. The `bom` action,
+- **No database upgrades.** A new database is created whole from `schema.py` (version 13);
+  the upgrades for schemas 2–12, legacy BOMs (BOMs not owned by a part) and parts without a
+  prefix are removed. Upgrade an older database to 13 with commit 64a64db first. The `bom` action,
   `legacy_id` on `assembly_bom`, `legacy` in `GET /api/where-used`, and the `unassigned` KiCad
   category are gone.
 - **File types**: each attachment can be marked Datasheet, Schematic, Gerbers, Position file or

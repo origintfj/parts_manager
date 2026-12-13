@@ -13,44 +13,6 @@ ATTACHMENT_KINDS = ('', 'datasheet', 'schematic', 'gerbers', 'position', 'drawin
 MAX_SCRIPT = 200 * 1024
 
 
-def migrate(c):
-    """Upgrade schema 12 to 13: CEMs and their export scripts, CEMs per assembly, placement
-    corrections on supplier entries, and a type on attachments. Existing data is unchanged."""
-    kinds = ','.join(f"'{k}'" for k in ATTACHMENT_KINDS)
-    statements = [
-        """CREATE TABLE cems (
-          id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-          notes TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)))""",
-        # Every uploaded version is kept; the highest is the one exports run.
-        """CREATE TABLE cem_scripts (
-          id INTEGER PRIMARY KEY, cem_id INTEGER NOT NULL REFERENCES cems(id),
-          version INTEGER NOT NULL, source TEXT NOT NULL, user_id INTEGER REFERENCES users(id),
-          created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
-          UNIQUE(cem_id,version))""",
-        """CREATE TABLE part_cems (
-          part_id INTEGER NOT NULL REFERENCES parts(id), cem_id INTEGER NOT NULL REFERENCES cems(id),
-          PRIMARY KEY(part_id,cem_id))""",
-        'ALTER TABLE offers ADD COLUMN cem_id INTEGER REFERENCES cems(id)',
-        'ALTER TABLE offers ADD COLUMN preferred INTEGER NOT NULL DEFAULT 0 '
-        'CHECK(preferred IN (0,1))',
-        'ALTER TABLE offers ADD COLUMN rot_offset REAL NOT NULL DEFAULT 0',
-        'ALTER TABLE offers ADD COLUMN x_offset REAL NOT NULL DEFAULT 0',
-        'ALTER TABLE offers ADD COLUMN y_offset REAL NOT NULL DEFAULT 0',
-        "ALTER TABLE offers ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
-        f"ALTER TABLE attachments ADD COLUMN kind TEXT NOT NULL DEFAULT '' CHECK(kind IN ({kinds}))",
-        'PRAGMA user_version=13',
-    ]
-    if not c.in_transaction:
-        c.execute('BEGIN IMMEDIATE')
-    try:
-        for sql in statements:
-            c.execute(sql)
-        c.commit()
-    except Exception:
-        c.rollback()
-        raise
-
-
 def listing(c):
     """Every CEM with its current script version, for /api/state."""
     return [
