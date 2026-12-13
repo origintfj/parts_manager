@@ -40,6 +40,8 @@
   change to Active and Obsolete parts and any lifecycle move, including back to Draft, all
   logged in the change history. It can use API tokens like any account. Only super
   administrators grant the role; make the first with `python3 app.py make-superadmin <user>`.
+- The KiCad feed now marks the reference designator as visible. It was sent hidden, so
+  resetting field visibilities in KiCad's *Update Symbols from Library* hid every reference.
 - Fixed: a part that reused a deleted draft's id showed that draft's change history.
 - Every part returned by the API, and in the web app's state, includes `allowed`: what the
   current user may do with it. `can_change` now means "may edit the design now", so it is false

@@ -276,6 +276,9 @@ def payload(r):
             'CAD Mapping': r['label'],
         }.items()
     }
+    # KiCad applies these when a symbol's field visibilities are reset from the library,
+    # so the reference designator must be shown as well as the value.
+    fields['reference']['visible'] = 'True'
     fields['value'] = {'value': r['value'] or r['ipn'], 'visible': 'True'}
     return {
         'id': str(r['id']),

@@ -228,6 +228,14 @@ class CadTests(unittest.TestCase):
                 rows = c.execute(f'SELECT exclude_from_bom FROM {table}').fetchall()
                 self.assertEqual([r[0] for r in rows], [0])
 
+    def test_reference_and_value_are_the_visible_fields(self):
+        mid = self.mapping()['id']
+        with app.connect() as c:
+            row = c.execute(cad.SELECT + ' WHERE m.id=?', (mid,)).fetchone()
+            fields = cad.payload(row)['fields']
+        shown = {k for k, f in fields.items() if f['visible'] == 'True'}
+        self.assertEqual(shown, {'reference', 'value'})
+
     def test_simulation_option_and_permanent_tokens(self):
         mid = self.mapping()['id']
         with app.connect() as c:
