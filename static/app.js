@@ -1,8 +1,8 @@
 // Parts Manager single-page UI. All data comes from /api/state and the other
 // /api/* endpoints in app.py; every change is a POST to /api/action via save().
 //
-// The part and BOM views are built in layers, each wrapping the previous one and
-// adding sections to the dialog:
+// The part and BOM views are pages in the main window (see page()), built in layers,
+// each wrapping the previous one and adding sections to the page:
 //   part details: baseShowPart -> lifecycleShowPart -> inventoryShowPart -> cadShowPart
 //                 -> cemShowPart (CEMs and exports) -> showPart (change history)
 //   BOM details:  baseShowBom -> lifecycleShowBom -> showBom
@@ -137,6 +137,58 @@ function open(title, html) {
   $('#dialog-body').innerHTML = html;
   if (!$('#dialog').open) $('#dialog').showModal();
 }
+// Parts and BOMs open as pages in the main window, each with its own address
+// (#part/<part number> or #bom/<id>), so the browser's Back button returns to
+// wherever you came from. Redrawing the same page does not add a history entry.
+function page(title, html, hash) {
+  if ($('#dialog').open) $('#dialog').close();
+  const fresh = location.hash !== hash;
+  if (fresh)
+    history.pushState(
+      { from: $('#page').hidden ? $('#title').textContent : $('#page-title').textContent },
+      '',
+      hash
+    );
+  $('#page-title').textContent = title;
+  $('#page-badge').innerHTML = '';
+  $('#page-body').innerHTML = html;
+  $('#back').textContent = '← ' + (history.state?.from || 'Parts catalogue');
+  setPage(true);
+  if (fresh) scrollTo(0, 0);
+}
+function setPage(shown) {
+  $('#page').hidden = !shown;
+  $('#list-view').hidden = shown;
+}
+// Back to the list views from a page, as a new history entry.
+function showList() {
+  if ($('#page').hidden) return;
+  setPage(false);
+  history.pushState(null, '', location.pathname);
+}
+// Show whatever the address names: after Back/Forward, or on loading a bookmarked page.
+function route() {
+  const [kind, key] = decodeURIComponent(location.hash.slice(1)).split('/');
+  const p = kind === 'part' && state.parts.find((x) => x.ipn === key);
+  if (p) return guard(() => showPart(p.id));
+  if (kind === 'bom' && state.boms.some((b) => b.id === Number(key)))
+    return guard(() => showBom(Number(key)));
+  setPage(false);
+}
+window.onpopstate = route;
+$('#back').onclick = () => (history.state?.from ? history.back() : showList());
+// Real links, so a part or BOM can also be opened in a new tab (middle-click,
+// Ctrl/Cmd-click or the browser's context menu). A plain click is handled by follow().
+const partLink = (id, ipn, mono = true) =>
+  `<a class="part-link${mono ? ' mono' : ''}" href="#part/${encodeURIComponent(ipn)}" data-part="${id}">${esc(ipn)}</a>`;
+const bomLink = (id, text, cls = 'part-link') =>
+  `<a class="${cls}" href="#bom/${id}" data-bom="${id}">${text}</a>`;
+function follow(e) {
+  const a = e.target.closest('[data-part],[data-bom]');
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  guard(() => (a.dataset.part ? showPart(Number(a.dataset.part)) : showBom(Number(a.dataset.bom))));
+}
 function bindForm(selector, action, after) {
   $(selector).onsubmit = async (e) => {
     e.preventDefault();
@@ -212,7 +264,7 @@ function baseRender() {
         filtered
           .map(
             (p) =>
-              `<tr><td><button class="part-link mono" data-part="${p.id}">${esc(p.ipn)}</button> <span class="badge lifecycle-${esc(p.lifecycle)}">${esc(p.lifecycle)}</span><div class="muted">${esc(p.mpn)}${p.manufacturer ? ' · ' + esc(p.manufacturer) : ''}</div></td><td>${esc(p.description)}</td><td>${p.category ? `<span class="badge">${esc(p.category)}</span>` : '—'}</td><td class="mono">${esc(p.package) || '—'}</td><td><strong>${p.quantity}</strong><div class="muted">min. ${p.minimum}</div></td><td>${p.quantity < p.minimum ? '<span class="badge warn">Low stock</span>' : ''}</td></tr>`
+              `<tr><td>${partLink(p.id, p.ipn)} <span class="badge lifecycle-${esc(p.lifecycle)}">${esc(p.lifecycle)}</span><div class="muted">${esc(p.mpn)}${p.manufacturer ? ' · ' + esc(p.manufacturer) : ''}</div></td><td>${esc(p.description)}</td><td>${p.category ? `<span class="badge">${esc(p.category)}</span>` : '—'}</td><td class="mono">${esc(p.package) || '—'}</td><td><strong>${p.quantity}</strong><div class="muted">min. ${p.minimum}</div></td><td>${p.quantity < p.minimum ? '<span class="badge warn">Low stock</span>' : ''}</td></tr>`
           )
           .join('')
       )
@@ -247,10 +299,13 @@ async function baseShowPart(id) {
     d = await api('/api/part?id=' + id);
   partDetail = d;
   if (!p) return;
-  open(
+  page(
     p.ipn,
-    `<div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}<h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file"><a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}`
+    `<section id="sec-overview"><div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}</section><section id="sec-stock"><h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form></section><section id="sec-suppliers"><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form></section><section id="sec-files"><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file"><a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form></section><section id="sec-stock-history"><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}</section>`,
+    '#part/' + encodeURIComponent(p.ipn)
   );
+  $('#page-badge').innerHTML =
+    `<span class="badge lifecycle-${esc(p.lifecycle)}">${esc(p.lifecycle)}</span>`;
   $('#new-revision').onclick = () =>
     guard(async () => {
       if (
@@ -279,6 +334,8 @@ async function baseShowPart(id) {
         form.querySelector('[name="preferred"][type="checkbox"]').checked = !!o.preferred;
         form.querySelector('button[type="submit"]').textContent = 'Save supplier';
         $('#cancel-offer').hidden = false;
+        form.hidden = false;
+        if ($('#offer-form-toggle')) $('#offer-form-toggle').hidden = true;
         form.scrollIntoView({ behavior: 'smooth' });
       })
   );
@@ -359,7 +416,7 @@ async function baseShowPart(id) {
 async function baseShowBom(id) {
   const b = state.boms.find((x) => x.id === Number(id)),
     lines = await api('/api/bom?id=' + id);
-  open(
+  page(
     b.name,
     `<p class="muted">${esc(b.notes)}</p><label class="field">Build quantity<input id="build-count" type="number" min="1" step="1" value="1"></label><div id="bom-lines"></div><h3>Add or update a component</h3>${
       state.parts.length
@@ -373,7 +430,8 @@ async function baseShowBom(id) {
               ''
             )}</select></label>${field('Quantity per assembly', 'quantity', 1, 'number', true)}${field('References (R1, R2…)', 'refs')}</div><p class="muted">Adding an existing part replaces its quantity and references.</p><div class="actions"><button type="submit" class="primary">Save BOM line</button></div></form>`
         : '<p class="muted">Add parts to the catalogue first.</p>'
-    }<p class="footnote">Availability uses total stock across all locations. BOMs do not reserve or deduct stock.</p>`
+    }<p class="footnote">Availability uses total stock across all locations. BOMs do not reserve or deduct stock.</p>`,
+    '#bom/' + id
   );
   const draw = () => {
     const n = Number($('#build-count').value);
@@ -389,7 +447,7 @@ async function baseShowBom(id) {
               const p = state.parts.find((p) => p.id === l.part_id),
                 need = l.quantity * n,
                 short = Math.max(0, need - p.quantity);
-              return `<tr><td>${esc(p.ipn)}<div class="muted">${esc(l.refs)}</div></td><td>${l.quantity}</td><td>${need}</td><td>${p.quantity}</td><td><span class="badge ${short ? 'warn' : 'good'}">${short}</span></td><td><button data-remove-line="${l.id}">Remove</button></td></tr>`;
+              return `<tr><td>${partLink(p.id, p.ipn)}<div class="muted">${esc(l.refs)}</div></td><td>${l.quantity}</td><td>${need}</td><td>${p.quantity}</td><td><span class="badge ${short ? 'warn' : 'good'}">${short}</span></td><td><button data-remove-line="${l.id}">Remove</button></td></tr>`;
             })
             .join('')
         )
@@ -444,18 +502,20 @@ $('#nav-boms').onclick = () => {
   render();
 };
 ['#search', '#category', '#low'].forEach((s) => $(s).addEventListener('input', render));
-$('#content').onclick = (e) =>
-  guard(async () => {
-    const u = e.target.closest('[data-user]'),
-      f = e.target.closest('[data-prefix]');
-    if (u) editUser(Number(u.dataset.user));
-    if (f) editPrefix(Number(f.dataset.prefix));
-    const p = e.target.closest('[data-part]'),
-      b = e.target.closest('[data-bom]');
-    if (p) await showPart(Number(p.dataset.part));
-    if (b) await showBom(Number(b.dataset.bom));
-  });
-guard(refresh);
+$('#content').onclick = (e) => {
+  const u = e.target.closest('[data-user]'),
+    f = e.target.closest('[data-prefix]');
+  if (u) editUser(Number(u.dataset.user));
+  if (f) editPrefix(Number(f.dataset.prefix));
+  follow(e);
+};
+$('#page-body').addEventListener('click', follow);
+for (const nav of ['#nav-parts', '#nav-boms', '#nav-users', '#nav-prefixes', '#nav-cems'])
+  $(nav).addEventListener('click', showList);
+guard(async () => {
+  await refresh();
+  route();
+});
 
 function selectField(label, name, options, value) {
   return `<label class="field">${label}<select name="${name}">${options.map(([v, l]) => `<option value="${v}" ${String(v) === String(value) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
@@ -616,7 +676,7 @@ function render() {
         assemblies
           .map((p) => {
             const b = state.boms.find((x) => x.assembly_id === p.id);
-            return `<tr><td><button class="part-link" data-part="${p.id}">${esc(p.ipn)}</button></td><td>${esc(p.description)}</td><td>${esc(p.lifecycle)}</td><td>${b ? `<button data-bom="${b.id}">Open BOM</button>` : 'Create from part details'}</td></tr>`;
+            return `<tr><td>${partLink(p.id, p.ipn, false)}</td><td>${esc(p.description)}</td><td>${esc(p.lifecycle)}</td><td>${b ? bomLink(b.id, 'Open BOM', 'button') : 'Create from part details'}</td></tr>`;
           })
           .join('')
       )
@@ -629,8 +689,9 @@ async function lifecycleShowPart(id) {
   const writable = can(p, 'edit');
   if (!writable && p.lifecycle !== 'draft') $('#edit-part').hidden = true;
   const panel = document.createElement('section');
+  panel.id = 'sec-lifecycle';
   panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}${p.lifecycle === 'draft' && p.agent_edit ? ' · <span class="badge">Open to drafters</span>' : ''}</p>` : ''}${(can(p, 'lifecycle') && p.lifecycle !== 'obsolete') || can(p, 'delete') || isSuper() ? `<div class="actions">${can(p, 'lifecycle') && p.lifecycle !== 'active' && (p.lifecycle === 'draft' || isSuper()) ? `<button id="release-part" class="primary">${p.lifecycle === 'draft' ? 'Release as Active' : 'Make Active again'}</button>` : ''}${can(p, 'lifecycle') && p.lifecycle !== 'obsolete' ? '<button id="obsolete-part">Mark Obsolete</button>' : ''}${isSuper() && p.lifecycle !== 'draft' ? '<button id="draft-part">Move back to Draft</button>' : ''}${can(p, 'delete') ? `<button id="delete-part" class="danger">Delete ${p.lifecycle === 'draft' ? 'draft' : 'part'}</button>` : ''}</div>` : ''}${isSuper() && p.lifecycle !== 'draft' ? `<p class="callout">As a super administrator you can change everything on this ${esc(p.lifecycle)} part. Every change is recorded in its change history.</p>` : ''}${isSuper() ? '' : '<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused, even when a draft is deleted.</p>'}${p.lifecycle !== 'draft' && !writable && can(p, 'cad_details') ? `<p class="callout">You can still change each CAD mapping’s value, datasheet, simulation, preferred and enabled settings on this ${esc(p.lifecycle)} part.<br><button type="button" id="goto-cad">Edit CAD mapping settings</button></p>` : ''}`;
-  $('#dialog-body').prepend(panel);
+  $('#page-body').prepend(panel);
   if ($('#goto-cad'))
     $('#goto-cad').onclick = () => $('#cad-section')?.scrollIntoView({ behavior: 'smooth' });
   const transition = (target) =>
@@ -662,16 +723,16 @@ async function lifecycleShowPart(id) {
         )
           return;
         await save({ action: 'delete_part', id });
-        $('#dialog').close();
+        showList();
         await refresh();
         toast(p.ipn + ' deleted');
       });
   if (p) {
     const b = state.boms.find((x) => x.assembly_id === p.id);
     const section = document.createElement('section');
-    section.innerHTML = `<h3>BOM</h3>${b ? '<button id="open-assembly-bom" class="primary">Open BOM</button>' : writable ? '<button id="create-assembly-bom">Create BOM</button>' : '<p class="muted">No BOM. Create a draft revision to add one.</p>'}`;
+    section.id = 'sec-bom';
+    section.innerHTML = `<h3>BOM</h3>${b ? bomLink(b.id, 'Open BOM', 'button primary') : writable ? '<button id="create-assembly-bom">Create BOM</button>' : '<p class="muted">No BOM. Create a draft revision to add one.</p>'}`;
     panel.after(section);
-    if (b) $('#open-assembly-bom').onclick = () => guard(() => showBom(b.id));
     if ($('#create-assembly-bom'))
       $('#create-assembly-bom').onclick = () =>
         guard(async () => {
@@ -685,7 +746,7 @@ async function lifecycleShowBom(id) {
   await baseShowBom(id);
   const b = state.boms.find((x) => x.id === Number(id)),
     p = state.parts.find((x) => x.id === b.assembly_id);
-  $('#dialog-title').textContent = `${p.ipn} · BOM · ${p.lifecycle}`;
+  $('#page-title').textContent = `${p.ipn} · BOM · ${p.lifecycle}`;
   const locked = !can(p, 'edit');
   const lock = () => {
     if (locked) {
@@ -704,7 +765,7 @@ async function lifecycleShowBom(id) {
   note.textContent = locked
     ? 'This BOM is read only. Editing requires a draft part revision.'
     : 'This draft BOM references exact part revisions. All components must be active before release.';
-  $('#dialog-body').prepend(note);
+  $('#page-body').prepend(note);
 }
 $('#lifecycle-filter').oninput = render;
 
@@ -739,9 +800,10 @@ async function inventoryShowPart(id) {
   const p = state.parts.find((x) => x.id === Number(id));
   if (!p) return;
   const section = document.createElement('section');
+  section.id = 'sec-where';
   section.innerHTML =
     '<h3>Where used</h3><div class="inline"><label class="check"><input type="checkbox" id="where-indirect"> Include higher-level assemblies</label><label class="check"><input type="checkbox" id="where-all"> All revisions of this part</label></div><div id="where-results">Loading…</div>';
-  $('#dialog-body').append(section);
+  $('#page-body').append(section);
   const target = section.querySelector('#where-results');
   let generation = 0;
   const draw = async () => {
@@ -757,21 +819,17 @@ async function inventoryShowPart(id) {
       const rows = d.uses.filter(
         (x) => section.querySelector('#where-indirect').checked || x.depth === 1
       );
-      target.innerHTML =
-        rows.length
-          ? table(
-              ['Assembly', 'Lifecycle', 'Quantity per assembly', 'Path'],
-              rows
-                .map(
-                  (x) =>
-                    `<tr><td><button class="part-link" data-open-part="${x.assembly_id}">${esc(x.ipn)}</button></td><td>${esc(x.lifecycle)}</td><td>${esc(x.quantity)}</td><td>${x.path.map((n) => esc(n.ipn)).join(' → ')}</td></tr>`
-                )
-                .join('')
-            )
-          : '<p class="muted">No matching assembly uses.</p>';
-      target
-        .querySelectorAll('[data-open-part]')
-        .forEach((b) => (b.onclick = () => guard(() => showPart(Number(b.dataset.openPart)))));
+      target.innerHTML = rows.length
+        ? table(
+            ['Assembly', 'Lifecycle', 'Quantity per assembly', 'Path'],
+            rows
+              .map(
+                (x) =>
+                  `<tr><td>${partLink(x.assembly_id, x.ipn, false)}</td><td>${esc(x.lifecycle)}</td><td>${esc(x.quantity)}</td><td>${x.path.map((n) => esc(n.ipn)).join(' → ')}</td></tr>`
+              )
+              .join('')
+          )
+        : '<p class="muted">No matching assembly uses.</p>';
     } catch (e) {
       if (run === generation) target.textContent = e.message;
     }
@@ -787,7 +845,7 @@ async function showBom(id) {
   const section = document.createElement('section');
   section.innerHTML =
     '<h3>Nested BOM & component totals</h3><p class="muted">Expands every subassembly. Totals assume building all subassemblies from components; existing subassembly stock is not deducted.</p><div id="structure-result">Loading…</div>';
-  $('#dialog-body').append(section);
+  $('#page-body').append(section);
   let generation = 0;
   const target = section.querySelector('#structure-result');
   const tree = (nodes) =>
@@ -809,7 +867,7 @@ async function showBom(id) {
           d.flat
             .map(
               (x) =>
-                `<tr><td>${esc(x.ipn)}</td><td>${esc(x.description)}</td><td>${esc(x.required)}</td><td>${x.available}</td><td>${esc(x.shortage)}</td></tr>`
+                `<tr><td>${partLink(x.id, x.ipn)}</td><td>${esc(x.description)}</td><td>${esc(x.required)}</td><td>${x.available}</td><td>${esc(x.shortage)}</td></tr>`
             )
             .join('')
         );
@@ -978,11 +1036,65 @@ function importCSV(kind, partId) {
 }
 $('#import-parts').onclick = () => importCSV('parts');
 
+// Arrange the part page: the summary across the top, the specification-side sections
+// and the stock-side sections in two columns, then the long lists folded away. Forms for
+// adding stock, suppliers and files open from a + button.
+function layOutPart(changes) {
+  const body = $('#page-body'),
+    get = (s) => body.querySelector(s),
+    column = (ids) => {
+      const div = document.createElement('div');
+      div.append(...ids.map(get).filter(Boolean));
+      return div;
+    },
+    columns = document.createElement('div');
+  columns.className = 'part-columns';
+  columns.append(
+    column(['#sec-lifecycle', '#sec-bom', '#cad-section', '#sec-cem']),
+    column(['#sec-stock', '#sec-suppliers', '#sec-files'])
+  );
+  get('#sec-overview').after(columns);
+  for (const [id, label] of [
+    ['#sec-where', 'Where used'],
+    ['#sec-stock-history', `Stock history (${partDetail.movements.length})`],
+    ['#sec-history', `Change history (${changes})`],
+  ]) {
+    const section = get(id),
+      fold = document.createElement('details');
+    fold.className = 'fold';
+    fold.innerHTML = `<summary>${esc(label)}</summary>`;
+    section.querySelector('h3').remove();
+    section.remove();
+    fold.append(section);
+    body.append(fold);
+  }
+  for (const [id, label] of [
+    ['#stock-form', '+ Adjust stock'],
+    ['#offer-form', '+ Add supplier'],
+    ['#upload-form', '+ Attach a file'],
+  ]) {
+    const form = get(id);
+    if (form.hidden) continue; // Not allowed for this user.
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = id.slice(1) + '-toggle'; // Not form.id: the supplier form has an input named id.
+    button.textContent = label;
+    button.onclick = () => {
+      button.hidden = true;
+      form.hidden = false;
+      form.querySelector('input:not([type="hidden"])')?.focus();
+    };
+    form.hidden = true;
+    form.before(button);
+  }
+}
+
 // CAD records belong to the exact revision, just as BOM contents do.
 async function showPart(id) {
   await cemShowPart(id);
   const { history } = partDetail;
   const section = document.createElement('section');
+  section.id = 'sec-history';
   section.innerHTML =
     '<h3>Change history <span class="muted">Latest 100 changes; stock adjustments are listed above</span></h3>' +
     (history.length
@@ -996,7 +1108,8 @@ async function showPart(id) {
             .join('')
         )
       : '<p class="muted">No changes recorded since the change log was added.</p>');
-  $('#dialog-body').append(section);
+  $('#page-body').append(section);
+  layOutPart(history.length);
   section.querySelectorAll('[data-undo]').forEach(
     (b) =>
       (b.onclick = () =>
@@ -1044,7 +1157,7 @@ async function cadShowPart(id) {
             ? 'Create a new revision to change CAD mappings.'
             : 'You cannot edit this draft.') +
           '</p>');
-  $('#dialog-body').append(section);
+  $('#page-body').append(section);
   if (editable || detailsOnly)
     section.querySelectorAll('[data-edit-cad]').forEach(
       (b) =>
@@ -1237,6 +1350,7 @@ async function cemShowPart(id) {
     available = state.cems.filter((c) => c.active && !linked.some((l) => l.id === c.id)),
     editable = can(p, 'suppliers');
   const section = document.createElement('section');
+  section.id = 'sec-cem';
   section.innerHTML =
     '<h3>Assembly exports</h3><p class="muted">The CEMs (contract manufacturers) that can build this assembly. Export checks the BOM against the file marked as the position file, then produces the files in that CEM’s format.</p>' +
     (linked.length
@@ -1253,10 +1367,10 @@ async function cemShowPart(id) {
     (editable && available.length
       ? `<div class="inline"><label class="field">Add a CEM<select id="cem-choice">${available.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><button id="link-cem">Add CEM</button></div>`
       : '');
-  $('#dialog-body').append(section);
-  section.querySelectorAll('[data-export-cem]').forEach(
-    (b) => (b.onclick = () => guard(() => exportFor(p, Number(b.dataset.exportCem))))
-  );
+  $('#page-body').append(section);
+  section
+    .querySelectorAll('[data-export-cem]')
+    .forEach((b) => (b.onclick = () => guard(() => exportFor(p, Number(b.dataset.exportCem)))));
   section.querySelectorAll('[data-unlink-cem]').forEach(
     (b) =>
       (b.onclick = () =>

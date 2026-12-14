@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Parts and BOMs open as pages** in the main window instead of a pop-up. The part page shows
+  the summary on top, lifecycle, BOM and CAD mappings beside stock, suppliers and files, and
+  folds away where-used, stock history and change history. Forms for adjusting stock, adding
+  suppliers and attaching files open from a **+** button. Each page has its own address
+  (`#part/<part number>`, `#bom/<id>`), so the browser's Back button, and the **←** link at the
+  top, return to where you came from: for example from a BOM line's part back to the BOM.
+  Part numbers are real links everywhere (including BOM lines and component totals), so a part
+  or BOM can be opened in a new tab with middle-click, Ctrl/Cmd-click or the context menu.
 - **Backup snapshot.** Administrators can download a zip of the whole data folder (database,
   attachments and logo) from **Company settings**, while the app is running. Unzip it and use
   its `data` folder in place of the live one to restore. Also available as

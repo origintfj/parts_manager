@@ -36,51 +36,62 @@
       </div>
     </aside>
     <main>
-      <header>
-        <div>
-          <p class="eyebrow">
-            INVENTORY /
-            <span id="section-label">PARTS</span>
-          </p>
-          <h1 id="title">Parts catalogue</h1>
-        </div>
-        <button class="primary" id="create">+ Add part</button>
-      </header>
-      <div id="stats" class="stats"></div>
-      <section class="surface">
-        <div class="toolbar">
-          <label class="search">
-            <span class="sr-only">Search parts</span>
-            <input
-              id="search"
-              type="search"
-              placeholder="Search part numbers, descriptions, parameters…"
-            />
-          </label>
-          <label>
-            <span class="sr-only">Category</span>
-            <select id="category">
-              <option value="">All categories</option>
-            </select>
-          </label>
-          <label>
-            <span class="sr-only">Lifecycle</span>
-            <select id="lifecycle-filter">
-              <option value="current">Draft & active</option>
-              <option value="all">All lifecycles</option>
-              <option value="draft">Draft</option>
-              <option value="active">Active</option>
-              <option value="obsolete">Obsolete</option>
-            </select>
-          </label>
-          <label class="check">
-            <input id="low" type="checkbox" />
-            Low stock
-          </label>
-        </div>
-        <div id="content"></div>
-      </section>
-      <p class="footnote">Stock is tracked by location. Every adjustment keeps a dated history.</p>
+      <div id="list-view">
+        <header>
+          <div>
+            <p class="eyebrow">
+              INVENTORY /
+              <span id="section-label">PARTS</span>
+            </p>
+            <h1 id="title">Parts catalogue</h1>
+          </div>
+          <button class="primary" id="create">+ Add part</button>
+        </header>
+        <div id="stats" class="stats"></div>
+        <section class="surface">
+          <div class="toolbar">
+            <label class="search">
+              <span class="sr-only">Search parts</span>
+              <input
+                id="search"
+                type="search"
+                placeholder="Search part numbers, descriptions, parameters…"
+              />
+            </label>
+            <label>
+              <span class="sr-only">Category</span>
+              <select id="category">
+                <option value="">All categories</option>
+              </select>
+            </label>
+            <label>
+              <span class="sr-only">Lifecycle</span>
+              <select id="lifecycle-filter">
+                <option value="current">Draft & active</option>
+                <option value="all">All lifecycles</option>
+                <option value="draft">Draft</option>
+                <option value="active">Active</option>
+                <option value="obsolete">Obsolete</option>
+              </select>
+            </label>
+            <label class="check">
+              <input id="low" type="checkbox" />
+              Low stock
+            </label>
+          </div>
+          <div id="content"></div>
+        </section>
+        <p class="footnote">
+          Stock is tracked by location. Every adjustment keeps a dated history.
+        </p>
+      </div>
+      <div id="page" hidden>
+        <button id="back" class="back"></button>
+        <header>
+          <h1><span id="page-title"></span> <span id="page-badge"></span></h1>
+        </header>
+        <section id="page-body" class="surface"></section>
+      </div>
     </main>
     <dialog id="dialog">
       <div class="dialog-head">

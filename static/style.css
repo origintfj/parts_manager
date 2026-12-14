@@ -216,6 +216,12 @@ tbody tr:last-child td {
   font-weight: 650;
   background: transparent;
 }
+a.part-link {
+  text-decoration: none;
+}
+a.part-link:hover {
+  text-decoration: underline;
+}
 .muted {
   color: #677d90;
   font-size: 14px;
@@ -492,6 +498,73 @@ button:disabled {
   .dialog-head,
   #dialog-body {
     padding: 18px;
+  }
+}
+/* Part and BOM pages in the main window (page() in app.js). */
+.back {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-bottom: 14px;
+  color: #3a5a78;
+  font-size: 14px;
+}
+.back:hover {
+  background: none;
+  text-decoration: underline;
+}
+#page h1 .badge {
+  font-size: 13px;
+  vertical-align: middle;
+  letter-spacing: 0;
+}
+#page-body {
+  padding: 26px;
+  overflow: visible;
+}
+#page-body > section > h3:first-child,
+.part-columns > div > section:first-child > h3:first-child {
+  margin-top: 0;
+}
+.part-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px 40px;
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid #e1e7ee;
+}
+#sec-lifecycle .actions {
+  justify-content: flex-start;
+  margin-top: 12px;
+}
+.part-columns > div > section + section {
+  margin-top: 8px;
+}
+.fold {
+  border-top: 1px solid #e1e7ee;
+  margin-top: 24px;
+  padding-top: 14px;
+}
+.fold summary {
+  cursor: pointer;
+  font-weight: 650;
+  font-size: 16px;
+}
+.fold[open] summary {
+  margin-bottom: 14px;
+}
+@media (max-width: 1200px) {
+  .part-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  #page-body {
+    padding: 18px;
+  }
+  .detail-title {
+    flex-direction: column;
   }
 }
 [hidden] {
