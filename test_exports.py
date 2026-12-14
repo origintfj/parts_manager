@@ -31,7 +31,7 @@ def gerbers():
 
 
 class ExportTests(unittest.TestCase):
-    """CEMs, supplier entries with placement corrections, and CEM exports (see EXPORTS.md)."""
+    """CEMs, supplier entries with placement corrections, and CEM exports (see docs/exports.md)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

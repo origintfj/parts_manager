@@ -9,7 +9,7 @@ import app
 
 
 class ApiTokenTests(unittest.TestCase):
-    """The token-based HTTP API that scripts and AI agents use (see API.md)."""
+    """The token-based HTTP API that scripts and AI agents use (see docs/api.md)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

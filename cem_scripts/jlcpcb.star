@@ -1,4 +1,4 @@
-# JLCPCB assembly export for the Parts Manager (see EXPORTS.md).
+# JLCPCB assembly export for the Parts Manager (see docs/exports.md).
 #
 # Produces, in one zip:
 #   <assembly>_BOM_JLCPCB.csv   Comment, Designator, Footprint, JLCPCB Part #

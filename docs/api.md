@@ -171,7 +171,7 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 `created_by`, `created_by_name`, `agent_edit` (1 if the draft is open to drafters), `can_change`, `allowed`, and:
 
 - `stock` — `[{"location", "quantity"}]`
-- `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url", "cem_id", "cem", "preferred", "rot_offset", "x_offset", "y_offset", "notes"}]`. `cem_id`/`cem` name the CEM whose part number the entry is (or null). The offsets are placement corrections for that CEM (see [EXPORTS.md](EXPORTS.md)).
+- `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url", "cem_id", "cem", "preferred", "rot_offset", "x_offset", "y_offset", "notes"}]`. `cem_id`/`cem` name the CEM whose part number the entry is (or null). The offsets are placement corrections for that CEM (see [CEM exports](exports.md)).
 - `attachments` — `[{"id", "name", "kind", "download_url"}]`. `kind` is `""` (other), `datasheet`, `schematic`, `gerbers`, `position` or `drawing`.
 - `cems` — the CEMs that can build this assembly `[{"id", "name", "active"}]`
 - `bom` — `null`, or `{"id", "lines": [{"line_id", "part_id", "ipn", "description", "lifecycle", "quantity", "refs"}]}`
@@ -207,7 +207,7 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
   `source`. `GET /api/state` lists all CEMs under `cems`.
 - `GET /export.csv` — the whole catalogue as CSV.
 - `GET /snapshot.zip` — administrators only: a backup of the whole data folder (database,
-  attachments and logo) as a zip containing a `data` folder. See README, *Backup, restore and upgrades*.
+  attachments and logo) as a zip containing a `data` folder. See [Data, backups and upgrades](data-and-backups.md).
 
 ## Changing: `POST /api/action`
 
@@ -250,7 +250,7 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 | `cem_link`    | `part_id`, `cem_id` | Lists the CEM on an assembly. Same permission as changing suppliers. |
 | `cem_unlink`  | `part_id`, `cem_id` | |
 
-**`POST /api/export`** runs a CEM's export script for an assembly (see [EXPORTS.md](EXPORTS.md)).
+**`POST /api/export`** runs a CEM's export script for an assembly (see [CEM exports](exports.md)).
 Send JSON `{"part": "PCA-000000-00", "cem_id": 1}` to get the zip (`application/zip`), which is
 recorded in the part's history. Add `"preview": true` to get, without recording anything,
 `{"name", "version", "report", "files": [{"path", "size", "preview"}]}` (`preview` is the start of

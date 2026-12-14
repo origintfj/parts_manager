@@ -17,7 +17,7 @@ services:
     user: "${PUID:-1030}:${PGID:-100}"
     volumes:
       # Database, attachments and logo. Defaults to ./data next to this file;
-      # set DATA_PATH in .env to keep them elsewhere (see README, "Moving the data").
+      # set DATA_PATH in .env to keep them elsewhere (see docs/data-and-backups.md, "Moving the data").
       - ${DATA_PATH:-./data}:/data
     read_only: true
     tmpfs:

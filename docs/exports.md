@@ -5,7 +5,7 @@ the BOM and placement (pick-and-place) files in its own format. The Parts Manage
 **export script** per CEM. On an assembly part, **Export…** next to a CEM runs that CEM's
 script and downloads the result as a zip.
 
-The example for JLCPCB is [`cem_scripts/jlcpcb.star`](cem_scripts/jlcpcb.star).
+The example for JLCPCB is [`cem_scripts/jlcpcb.star`](../cem_scripts/jlcpcb.star).
 
 ## Setting up
 

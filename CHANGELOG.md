@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Documentation reorganised** into `docs/` (installation, user guide, data and backups,
+  agents, development), with screenshots; `API.md` and `EXPORTS.md` moved to `docs/api.md` and
+  `docs/exports.md`. The README is now a short overview.
 - Part page: CAD mappings use the full width below the two columns, and the duplicate note
   about editing released CAD mappings is gone. BOM pages wrap long reference designator lists
   instead of pushing the Remove buttons off the page.
@@ -17,7 +20,7 @@
   attachments and logo) from **Company settings**, while the app is running. Unzip it and use
   its `data` folder in place of the live one to restore. Also available as
   `python3 app.py snapshot <file>` and `GET /snapshot.zip`.
-- **CEMs and assembly exports** (schema 13, see EXPORTS.md). Administrators add contract
+- **CEMs and assembly exports** (schema 13, see docs/exports.md). Administrators add contract
   manufacturers (CEMs) under **CEMs**, each with an export script in Starlark (a small
   Python-like language with no file or network access), kept as numbered versions and tested
   on an assembly before saving. Assemblies list the CEMs that can build them; **Export…**

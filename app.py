@@ -1,6 +1,6 @@
 """Parts Manager: a small, dependency-free LAN application.
 
-Configuration comes from environment variables (see README.md):
+Configuration comes from environment variables (see docs/installation.md):
 DATA_DIR, PORT, APP_USER, APP_PASSWORD, PASSWORD_MIN_LENGTH,
 ALLOW_EMPTY_PASSWORDS and SESSION_COOKIE_SECURE.
 """

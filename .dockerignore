@@ -8,3 +8,4 @@ __pycache__
 test_*.py
 pyproject.toml
 .prettierrc.json
+docs
