@@ -56,6 +56,12 @@ class SuperAdminTests(unittest.TestCase):
         with app.connect() as c, self.assertRaises(ValueError):
             app.accounts.make_superadmin(c, 'nobody')
 
+    def test_can_do_everything_an_administrator_can(self):
+        rank = {False: 0, 'none': 0, 'all_drafts': 1, True: 2, 'all': 2}
+        for k, v in app.permissions.PERMISSIONS['admin'].items():
+            self.assertGreaterEqual(rank[app.permissions.PERMISSIONS['superadmin'][k]], rank[v], k)
+        self.assertTrue(app.permissions.is_admin(self.admin))
+
     def test_changes_released_parts_and_logs_them(self):
         r = self.post({'action': 'part', 'id': self.part, 'description': 'Fixed typo'})
         self.assertEqual(

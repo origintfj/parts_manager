@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Backup snapshot.** Administrators can download a zip of the whole data folder (database,
+  attachments and logo) from **Company settings**, while the app is running. Unzip it and use
+  its `data` folder in place of the live one to restore. Also available as
+  `python3 app.py snapshot <file>` and `GET /snapshot.zip`.
 - **CEMs and assembly exports** (schema 13, see EXPORTS.md). Administrators add contract
   manufacturers (CEMs) under **CEMs**, each with an export script in Starlark (a small
   Python-like language with no file or network access), kept as numbered versions and tested

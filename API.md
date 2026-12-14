@@ -206,6 +206,8 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 - `GET /api/cem?id={cem id}` — a CEM with its export script versions and the current script's
   `source`. `GET /api/state` lists all CEMs under `cems`.
 - `GET /export.csv` — the whole catalogue as CSV.
+- `GET /snapshot.zip` — administrators only: a backup of the whole data folder (database,
+  attachments and logo) as a zip containing a `data` folder. See README, *Backup, restore and upgrades*.
 
 ## Changing: `POST /api/action`
 

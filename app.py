@@ -13,6 +13,9 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import tempfile
+import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -106,6 +109,30 @@ def prune_branding(c):
         for f in folder.iterdir():
             if f.is_file() and f.name != current:
                 f.unlink(missing_ok=True)
+
+
+def write_snapshot(out):
+    """Write a zip of the whole data folder to the file object `out`, laid out as `data/...`.
+
+    The database is copied with SQLite's backup API, so the copy is consistent while the
+    app keeps running and includes changes still in the write-ahead log. Unzipped, the
+    `data` folder replaces the live one: stop the container, swap the folders, start it.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / 'parts.sqlite3'
+        with connect() as c, sqlite3.connect(copy) as dest:
+            c.backup(dest)
+            dest.execute('PRAGMA journal_mode=DELETE')  # One self-contained file.
+        dest.close()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.write(copy, 'data/parts.sqlite3')
+            for folder in ('attachments', 'branding'):
+                z.writestr(f'data/{folder}/', '')
+                for f in sorted((DATA / folder).glob('*')) if (DATA / folder).is_dir() else []:
+                    try:
+                        z.write(f, f'data/{folder}/{f.name}')
+                    except FileNotFoundError:
+                        pass  # Deleted since the database was copied.
 
 
 def csv_safe(value):
@@ -204,6 +231,8 @@ class Handler(BaseHTTPRequestHandler):
                 route(self, c, parse_qs(url.query), url.path)
         except (ValueError, KeyError) as e:
             self.send_error_json(400, str(e))
+        except PermissionError as e:
+            self.send_error_json(403, str(e))
         except FileNotFoundError:
             self.log_error('File missing from data folder for %s', url.path)
             self.send(404, 'Not found', TEXT)
@@ -347,6 +376,25 @@ class Handler(BaseHTTPRequestHandler):
         disposition = 'attachment; filename="parts.csv"'
         self.send(200, out.getvalue(), CSV, {'Content-Disposition': disposition})
 
+    def get_snapshot(self, c, qs, path):
+        if not permissions.is_admin(self.user):
+            raise PermissionError('Administrator access required.')
+        name = time.strftime('parts-manager-snapshot-%Y-%m-%d-%H%M%S.zip', time.gmtime())
+        # Built in full first, so a failure is reported instead of a truncated download.
+        with tempfile.TemporaryFile() as f:
+            write_snapshot(f)
+            size = f.tell()
+            f.seek(0)
+            self.log_message('Snapshot %s downloaded by %s', name, self.user['username'])
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/zip')
+            self.send_header('Content-Length', str(size))
+            self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile)
+
     GET_ROUTES = {
         '/templates/parts.csv': get_template,
         '/templates/bom.csv': get_template,
@@ -364,6 +412,7 @@ class Handler(BaseHTTPRequestHandler):
         '/api/history': get_history,
         '/api/cem': get_cem,
         '/export.csv': get_export,
+        '/snapshot.zip': get_snapshot,
     }
 
     # --- POST --------------------------------------------------------------
@@ -612,6 +661,12 @@ if __name__ == '__main__':
         with connect() as c:
             accounts.make_superadmin(c, sys.argv[2])
         print(f'{sys.argv[2]} is now a super administrator.')
+        sys.exit()
+    if sys.argv[1:2] == ['snapshot'] and len(sys.argv) == 3:
+        # docker compose exec parts-manager python3 app.py snapshot /data/snapshot.zip
+        with open(sys.argv[2], 'wb') as f:
+            write_snapshot(f)
+        print(f'Snapshot written to {sys.argv[2]}.')
         sys.exit()
     server = ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '8080'))), Handler)
     print(f'Parts Manager listening on port {server.server_port}', flush=True)

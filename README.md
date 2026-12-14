@@ -430,12 +430,35 @@ File Station (enable *Show hidden files* so the `-wal`/`-shm` files are included
 
 ## Backup, restore and upgrades
 
-**Backup:** stop the container (`docker compose down`), copy the whole data folder (see
+**Snapshot from the web page:** administrators can open **Company settings** and click
+**Download snapshot**. This downloads `parts-manager-snapshot-<date>-<time>.zip` (UTC) holding a `data` folder
+with the database, attachments and logo as they are at that moment. It is safe to take while
+the app is in use: the database is copied with SQLite's backup function, so the copy is
+consistent and includes recent changes still in the `-wal` file. Each download is noted in
+the container log (`docker compose logs`). The zip contains password hashes and API token
+records, so store it privately.
+
+The same snapshot can be written from the command line, for example from a scheduled task
+on the NAS:
+
+```bash
+docker compose exec parts-manager python3 app.py snapshot /data/snapshot.zip
+```
+
+`/data` is the data folder inside the container, so the file appears in your data folder.
+Move it somewhere else afterwards. Scripts can also download it with an administrator's API
+token: `GET /snapshot.zip`.
+
+**Backup by copying the folder:** stop the container (`docker compose down`), copy the whole data folder (see
 [Where the data lives](#where-the-data-lives)), start it again. Also keep a copy of `.env`.
 Hyper Backup or a snapshot of the stopped folder works too. The CSV export is not a backup.
 
-**Restore:** stop the container, replace the data folder with the backup (keeping the
-`PUID:PGID` owner), start it.
+**Restore:** stop the container, replace the data folder with the backup (for a snapshot,
+the `data` folder from the zip), keeping the `PUID:PGID` owner, and start it. Remove any
+leftover `parts.sqlite3-wal` and `parts.sqlite3-shm` files from the old folder so they are
+not applied to the restored database. The app starts only on a database whose schema version
+it supports (see `schema.py`), so restore a snapshot with the release it was taken from, or one
+that upgrades from its version; otherwise it stops with a message naming both versions.
 
 **Upgrade:** back up first, then update the application files (e.g. `git pull`), keeping
 `data` and `.env`, and rebuild:
