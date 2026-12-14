@@ -56,6 +56,7 @@ TEXT = 'text/plain'
 PUBLIC_FILES = {
     '/login': ('login.html', HTML),
     '/login.js': ('login.js', JS),
+    '/theme.js': ('theme.js', JS),
     '/style.css': ('style.css', CSS),
 }
 APP_FILES = {'/': ('index.html', HTML), '/app.js': ('app.js', JS), '/style.css': ('style.css', CSS)}
@@ -65,7 +66,7 @@ PARTS_WITH_QUANTITY = (
     'FROM parts p'
 )
 # Actions a read-only account may still perform on its own account and tokens.
-VIEWER_ACTIONS = ('password', 'token_create', 'token_revoke')
+VIEWER_ACTIONS = ('password', 'theme', 'token_create', 'token_revoke')
 # Account actions that need a signed-in browser session, not an API token.
 SESSION_ONLY_ACTIONS = ('password', 'token_create', 'token_revoke')
 
@@ -302,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
             {
                 'password_policy': accounts.password_policy(),
                 'settings': structure.settings(c),
-                'me': {k: self.user[k] for k in ('id', 'username', 'role')},
+                'me': {k: self.user[k] for k in ('id', 'username', 'role', 'theme')},
                 'prefixes': rows(c, 'SELECT * FROM part_prefixes ORDER BY code'),
                 'users': rows(c, users) if is_admin else [],
                 'parts': parts,

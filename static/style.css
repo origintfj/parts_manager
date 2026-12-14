@@ -1,3 +1,164 @@
+/* Colours. The dark palette below redefines the same names. */
+:root {
+  color-scheme: light;
+  --bg: #f2f5f9;
+  --surface: #ffffff;
+  --surface-alt: #f8fafc;
+  --sunken: #f5f8fb;
+  --text: #172b43;
+  --heading: #243e56;
+  --label: #526b82;
+  --muted: #64798d;
+  --border: #dce3eb;
+  --divider: #e3e9ef;
+  --input-bg: #ffffff;
+  --input-border: #cbd6e1;
+  --readonly-bg: #eef1f4;
+  --readonly-text: #6b7f92;
+  --button-bg: #ffffff;
+  --button-text: #20384e;
+  --hover: #edf4fa;
+  --accent: #1265c8;
+  --accent-hover: #0c51a4;
+  --on-accent: #ffffff;
+  --link: #125cac;
+  --back: #3a5a78;
+  --focus: #57a1eb;
+  --badge-bg: #eaf1f8;
+  --badge-text: #49647d;
+  --callout-bg: #eaf1f8;
+  --callout-text: #2f4a63;
+  --warn-bg: #fff0d8;
+  --warn-text: #8a5310;
+  --good-bg: #e9f5ee;
+  --good-text: #266346;
+  --active-bg: #dcf3e4;
+  --active-text: #1d6b3f;
+  --draft-bg: #fdf3c4;
+  --draft-text: #7a5d00;
+  --danger: #a02424;
+  --danger-border: #e7b9b9;
+  --danger-bg: #fff0f0;
+  --toast-bg: #163e60;
+  --logo-bg: #edf1f5;
+  --shadow: #08213e55;
+  --backdrop: #10283f80;
+  --side-bg: #10283f;
+  --side-text: #ffffff;
+  --side-nav: #c6d4e2;
+  --side-dim: #a3b8cb;
+  --side-active: #24435e;
+  --side-border: #426078;
+  --side-edge: transparent;
+}
+/* Dark: chosen under My account, or "Match system" on a device in dark mode. The two
+   blocks are the same; keep them in step. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0e151d;
+  --surface: #16202b;
+  --surface-alt: #1b2633;
+  --sunken: #1d2935;
+  --text: #e2e9f0;
+  --heading: #cfdbe6;
+  --label: #a7b7c7;
+  --muted: #8fa1b3;
+  --border: #283543;
+  --divider: #243140;
+  --input-bg: #111a23;
+  --input-border: #384858;
+  --readonly-bg: #1a2430;
+  --readonly-text: #8597a9;
+  --button-bg: #1c2835;
+  --button-text: #d6e0ea;
+  --hover: #243344;
+  --accent: #2a78d6;
+  --accent-hover: #3d88e2;
+  --on-accent: #ffffff;
+  --link: #6eb2ff;
+  --back: #9db8d2;
+  --focus: #57a1eb;
+  --badge-bg: #243445;
+  --badge-text: #a9bfd6;
+  --callout-bg: #1c2c3d;
+  --callout-text: #c1d2e3;
+  --warn-bg: #3b2c10;
+  --warn-text: #f0c27a;
+  --good-bg: #153225;
+  --good-text: #82d3a4;
+  --active-bg: #153225;
+  --active-text: #82d3a4;
+  --draft-bg: #383010;
+  --draft-text: #e8cf72;
+  --danger: #ff8f8f;
+  --danger-border: #6b3434;
+  --danger-bg: #3a1e22;
+  --toast-bg: #2a4b6c;
+  --logo-bg: #2a3744;
+  --shadow: #000000aa;
+  --backdrop: #000000a0;
+  --side-bg: #0a121b;
+  --side-text: #ffffff;
+  --side-nav: #b8c8d8;
+  --side-dim: #8ea4b9;
+  --side-active: #1c3550;
+  --side-border: #2c4259;
+  --side-edge: #1e2a37;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #0e151d;
+    --surface: #16202b;
+    --surface-alt: #1b2633;
+    --sunken: #1d2935;
+    --text: #e2e9f0;
+    --heading: #cfdbe6;
+    --label: #a7b7c7;
+    --muted: #8fa1b3;
+    --border: #283543;
+    --divider: #243140;
+    --input-bg: #111a23;
+    --input-border: #384858;
+    --readonly-bg: #1a2430;
+    --readonly-text: #8597a9;
+    --button-bg: #1c2835;
+    --button-text: #d6e0ea;
+    --hover: #243344;
+    --accent: #2a78d6;
+    --accent-hover: #3d88e2;
+    --on-accent: #ffffff;
+    --link: #6eb2ff;
+    --back: #9db8d2;
+    --focus: #57a1eb;
+    --badge-bg: #243445;
+    --badge-text: #a9bfd6;
+    --callout-bg: #1c2c3d;
+    --callout-text: #c1d2e3;
+    --warn-bg: #3b2c10;
+    --warn-text: #f0c27a;
+    --good-bg: #153225;
+    --good-text: #82d3a4;
+    --active-bg: #153225;
+    --active-text: #82d3a4;
+    --draft-bg: #383010;
+    --draft-text: #e8cf72;
+    --danger: #ff8f8f;
+    --danger-border: #6b3434;
+    --danger-bg: #3a1e22;
+    --toast-bg: #2a4b6c;
+    --logo-bg: #2a3744;
+    --shadow: #000000aa;
+    --backdrop: #000000a0;
+    --side-bg: #0a121b;
+    --side-text: #ffffff;
+    --side-nav: #b8c8d8;
+    --side-dim: #8ea4b9;
+    --side-active: #1c3550;
+    --side-border: #2c4259;
+    --side-edge: #1e2a37;
+  }
+}
 :root {
   font-family:
     system-ui,
@@ -5,8 +166,8 @@
     BlinkMacSystemFont,
     'Segoe UI',
     sans-serif;
-  color: #172b43;
-  background: #f2f5f9;
+  color: var(--text);
+  background: var(--bg);
   font-size: 16px;
 }
 * {
@@ -19,8 +180,9 @@ body {
 }
 aside {
   width: 246px;
-  background: #10283f;
-  color: #fff;
+  background: var(--side-bg);
+  color: var(--side-text);
+  border-right: 1px solid var(--side-edge);
   padding: 32px 20px;
   position: fixed;
   inset: 0 auto 0 0;
@@ -30,7 +192,7 @@ aside {
 .brand {
   font-size: 24px;
   font-weight: 700;
-  color: white;
+  color: var(--side-text);
   text-decoration: none;
   display: flex;
   gap: 12px;
@@ -42,7 +204,7 @@ aside {
 .workspace {
   font-size: 12px;
   letter-spacing: 0.16em;
-  color: #9db1c4;
+  color: var(--side-dim);
   margin: 52px 12px 15px;
 }
 .nav {
@@ -50,7 +212,7 @@ aside {
   text-decoration: none;
   border: 0;
   background: transparent;
-  color: #c6d4e2;
+  color: var(--side-nav);
   padding: 14px 15px;
   font-size: 15px;
   text-align: left;
@@ -59,14 +221,14 @@ aside {
   cursor: pointer;
 }
 .nav.active {
-  background: #24435e;
-  color: white;
+  background: var(--side-active);
+  color: var(--side-text);
 }
 .aside-foot {
   margin-top: auto;
   font-size: 12px;
   letter-spacing: 0.08em;
-  color: #a9bfd2;
+  color: var(--side-dim);
   line-height: 2;
 }
 .aside-foot span {
@@ -88,7 +250,7 @@ header {
 .eyebrow {
   font-size: 12px;
   letter-spacing: 0.13em;
-  color: #62798d;
+  color: var(--muted);
   margin: 0 0 10px;
 }
 h1 {
@@ -105,25 +267,25 @@ textarea {
 button,
 .button {
   padding: 10px 16px;
-  border: 1px solid #cbd6e1;
+  border: 1px solid var(--input-border);
   border-radius: 6px;
-  background: white;
-  color: #20384e;
+  background: var(--button-bg);
+  color: var(--button-text);
   cursor: pointer;
   text-decoration: none;
   display: inline-block;
 }
 button:hover,
 .button:hover {
-  background: #edf4fa;
+  background: var(--hover);
 }
 .primary {
-  background: #1265c8;
-  color: white;
-  border-color: #1265c8;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
 }
 .primary:hover {
-  background: #0c51a4;
+  background: var(--accent-hover);
 }
 .stats {
   display: grid;
@@ -133,14 +295,14 @@ button:hover,
 }
 .stat {
   padding: 22px 24px;
-  background: white;
-  border: 1px solid #dce3eb;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 .stat span {
   display: block;
   font-size: 14px;
-  color: #61758a;
+  color: var(--muted);
   margin-bottom: 10px;
 }
 .stat strong {
@@ -148,8 +310,8 @@ button:hover,
   font-weight: 650;
 }
 .surface {
-  background: white;
-  border: 1px solid #dce3eb;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 9px;
   overflow: hidden;
 }
@@ -158,7 +320,7 @@ button:hover,
   gap: 14px;
   padding: 20px;
   align-items: center;
-  border-bottom: 1px solid #e3e9ef;
+  border-bottom: 1px solid var(--divider);
 }
 .search {
   flex: 1;
@@ -168,10 +330,10 @@ select,
 textarea {
   width: 100%;
   padding: 10px 12px;
-  background: #fff;
-  border: 1px solid #cbd6e1;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
   border-radius: 5px;
-  color: #172b43;
+  color: var(--text);
 }
 textarea {
   min-height: 90px;
@@ -195,8 +357,8 @@ table {
 }
 th {
   font-weight: 550;
-  color: #61758a;
-  background: #f8fafc;
+  color: var(--muted);
+  background: var(--surface-alt);
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -204,7 +366,7 @@ th {
 td,
 th {
   padding: 16px 20px;
-  border-bottom: 1px solid #e6ecf2;
+  border-bottom: 1px solid var(--divider);
 }
 tbody tr:last-child td {
   border-bottom: 0;
@@ -212,7 +374,7 @@ tbody tr:last-child td {
 .part-link {
   padding: 0;
   border: 0;
-  color: #125cac;
+  color: var(--link);
   font-weight: 650;
   background: transparent;
 }
@@ -223,7 +385,7 @@ a.part-link:hover {
   text-decoration: underline;
 }
 .muted {
-  color: #677d90;
+  color: var(--muted);
   font-size: 14px;
 }
 .mono {
@@ -231,15 +393,15 @@ a.part-link:hover {
 }
 .badge {
   display: inline-block;
-  background: #eaf1f8;
-  color: #49647d;
+  background: var(--badge-bg);
+  color: var(--badge-text);
   padding: 4px 8px;
   border-radius: 4px;
   font-size: 12px;
 }
 .callout {
-  background: #eaf1f8;
-  color: #2f4a63;
+  background: var(--callout-bg);
+  color: var(--callout-text);
   padding: 12px 16px;
   border-radius: 6px;
   line-height: 1.5;
@@ -248,51 +410,53 @@ a.part-link:hover {
   margin-top: 8px;
 }
 .warn {
-  background: #fff0d8;
-  color: #8a5310;
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 .good {
-  background: #e9f5ee;
-  color: #266346;
+  background: var(--good-bg);
+  color: var(--good-text);
 }
 .lifecycle-active {
-  background: #dcf3e4;
-  color: #1d6b3f;
+  background: var(--active-bg);
+  color: var(--active-text);
 }
 .lifecycle-draft {
-  background: #fdf3c4;
-  color: #7a5d00;
+  background: var(--draft-bg);
+  color: var(--draft-text);
 }
 .empty {
   padding: 65px 24px;
   text-align: center;
-  color: #62778b;
+  color: var(--muted);
 }
 .empty h2 {
-  color: #243e56;
+  color: var(--heading);
   font-size: 21px;
 }
 .footnote {
   font-size: 13px;
-  color: #6b7d8f;
+  color: var(--muted);
   margin-top: 18px;
 }
 dialog {
+  background: var(--surface);
+  color: var(--text);
   border: 0;
   border-radius: 10px;
   padding: 0;
   width: min(960px, 94vw);
   max-height: 90vh;
-  box-shadow: 0 20px 90px #08213e55;
+  box-shadow: 0 20px 90px var(--shadow);
 }
 dialog::backdrop {
-  background: #10283f80;
+  background: var(--backdrop);
 }
 .dialog-head {
   position: sticky;
   top: 0;
-  background: white;
-  border-bottom: 1px solid #e1e7ee;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
   padding: 20px 26px;
   display: flex;
   align-items: center;
@@ -314,7 +478,7 @@ dialog::backdrop {
 .field {
   display: block;
   font-size: 14px;
-  color: #526b82;
+  color: var(--label);
 }
 .field input,
 .field textarea,
@@ -322,8 +486,8 @@ dialog::backdrop {
   margin-top: 6px;
 }
 .field input[readonly] {
-  background: #eef1f4;
-  color: #6b7f92;
+  background: var(--readonly-bg);
+  color: var(--readonly-text);
   cursor: not-allowed;
 }
 .wide {
@@ -359,7 +523,7 @@ h3 {
 }
 .notes {
   white-space: pre-wrap;
-  background: #f5f8fb;
+  background: var(--sunken);
   padding: 16px;
   border-radius: 6px;
   font-size: 14px;
@@ -374,16 +538,19 @@ h3 {
   display: inline-flex;
   gap: 4px;
 }
+.file select {
+  width: auto;
+}
 .danger {
-  color: #a02424;
-  border-color: #e7b9b9;
+  color: var(--danger);
+  border-color: var(--danger-border);
 }
 .danger:hover {
-  background: #fff0f0;
+  background: var(--danger-bg);
 }
 .error {
-  color: #a02424;
-  background: #fff0f0;
+  color: var(--danger);
+  background: var(--danger-bg);
   padding: 12px;
   border-radius: 5px;
 }
@@ -414,8 +581,8 @@ h3 {
   bottom: 24px;
   right: 24px;
   max-width: 90vw;
-  background: #163e60;
-  color: white;
+  background: var(--toast-bg);
+  color: var(--on-accent);
   padding: 15px 22px;
   border-radius: 7px;
   z-index: 10;
@@ -425,11 +592,11 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 3px solid #57a1eb;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 a {
-  color: #1265b8;
+  color: var(--link);
 }
 button:disabled {
   opacity: 0.5;
@@ -518,7 +685,7 @@ button:disabled {
   background: none;
   padding: 0;
   margin-bottom: 14px;
-  color: #3a5a78;
+  color: var(--back);
   font-size: 14px;
 }
 .back:hover {
@@ -544,7 +711,7 @@ button:disabled {
   gap: 22px 40px;
   margin-top: 28px;
   padding-top: 24px;
-  border-top: 1px solid #e1e7ee;
+  border-top: 1px solid var(--divider);
 }
 #sec-lifecycle .actions {
   justify-content: flex-start;
@@ -554,7 +721,7 @@ button:disabled {
   margin-top: 8px;
 }
 .fold {
-  border-top: 1px solid #e1e7ee;
+  border-top: 1px solid var(--divider);
   margin-top: 24px;
   padding-top: 14px;
 }
@@ -596,7 +763,7 @@ button:disabled {
   max-width: 240px;
   max-height: 120px;
   object-fit: contain;
-  background: #edf1f5;
+  background: var(--logo-bg);
   padding: 12px;
 }
 .purchasing summary {
@@ -610,7 +777,7 @@ button:disabled {
 }
 .bom-tree small {
   display: block;
-  color: #61758a;
+  color: var(--muted);
 }
 .bom-tree summary {
   cursor: pointer;
@@ -623,8 +790,8 @@ button:disabled {
 }
 .login-card {
   width: min(420px, 100%);
-  background: white;
-  border: 1px solid #dce3eb;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 32px;
 }
@@ -637,19 +804,19 @@ button:disabled {
 }
 .session-controls {
   margin-top: 24px;
-  border-top: 1px solid #426078;
+  border-top: 1px solid var(--side-border);
   padding-top: 16px;
 }
 .session-controls span {
   font-size: 14px;
   display: block;
   margin: 8px;
-  color: #c6d4e2;
+  color: var(--side-nav);
 }
 pre.code {
   white-space: pre-wrap;
   word-break: break-word;
-  background: #f5f8fb;
+  background: var(--sunken);
   padding: 12px;
   border-radius: 6px;
   font-family: ui-monospace, monospace;

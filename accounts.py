@@ -54,6 +54,7 @@ def verify(password, encoded):
 # superadmin: everything, including parts in any lifecycle state; admin: everything
 # else; editor: all parts; drafter: create parts and change only their own, never
 # release or obsolete; viewer: read only.
+THEMES = ('system', 'light', 'dark')
 ROLES = ('superadmin', 'admin', 'editor', 'drafter', 'viewer')
 
 
@@ -97,6 +98,11 @@ def action(c, d, user):
             (password_hash(requested_password(d)), user['id']),
         )
         return {'ok': True}
+    if act == 'theme':
+        if d.get('theme') not in THEMES:
+            raise ValueError('Theme must be system, light or dark.')
+        c.execute('UPDATE users SET theme=? WHERE id=?', (d['theme'], user['id']))
+        return {'ok': True, 'theme': d['theme']}
     if not permissions.is_admin(user):
         raise PermissionError('Administrator access required.')
     if act == 'user':

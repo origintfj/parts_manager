@@ -528,6 +528,7 @@ ACTIONS = {
     'prefix': accounts.action,
     'remove_prefix': accounts.action,
     'password': accounts.action,
+    'theme': accounts.action,
     'cad_save': cad.action,
     'cad_remove': cad.action,
     'token_create': cad.action,
@@ -592,7 +593,7 @@ ACTION_PERMISSIONS = {
     'cem_unlink': 'suppliers',
 }
 # Actions about the drafter's own account, allowed as for every role.
-DRAFTER_SELF_SERVICE = ('password', 'token_create', 'token_revoke')
+DRAFTER_SELF_SERVICE = ('password', 'theme', 'token_create', 'token_revoke')
 # Actions whose handler checks its own permission (administrators only).
 ADMIN_ACTIONS = ('cem', 'cem_script')
 

@@ -67,6 +67,27 @@ class AccountsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             create(0)
 
+    def test_theme_is_per_user_and_open_to_every_role(self):
+        self.act({'action': 'user', 'username': 'guest', 'role': 'viewer', 'password': 'x' * 12})
+        with app.connect() as c:
+            guest = dict(c.execute("SELECT * FROM users WHERE username='guest'").fetchone())
+        self.assertEqual(guest['theme'], 'system')
+        self.act({'action': 'theme', 'theme': 'dark'}, guest)
+        with self.assertRaises(ValueError):
+            self.act({'action': 'theme', 'theme': 'purple'}, guest)
+        with app.connect() as c:
+            themes = dict(c.execute('SELECT username, theme FROM users'))
+        self.assertEqual(themes, {'admin': 'system', 'guest': 'dark'})
+
+    def test_schema_13_upgrade_adds_themes(self):
+        with app.connect() as c:
+            c.execute('ALTER TABLE users DROP COLUMN theme')
+            c.execute('PRAGMA user_version=13')
+        app.init()
+        with app.connect() as c:
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 14)
+            self.assertEqual(c.execute('SELECT theme FROM users').fetchone()[0], 'system')
+
     def test_password_and_roles_over_http(self):
         self.act(
             {

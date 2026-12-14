@@ -273,6 +273,12 @@ signed-in user may export. If the export cannot run, the response is 400 with `e
 | `cad_save`   | `part_id`, `label` (name), `symbol` (`Library:Symbol`, e.g. `Device:R`), `reference` (letters, e.g. `R`), optional `footprint` (`Library:Footprint`), `value`, `datasheet` (http/https URL), `is_default`, `enabled` (default true), `exclude_from_sim` (default false). Add `id` to edit an existing mapping. | Draft parts only, except that Editors and Administrators may edit an existing mapping on a released part as long as `label`, `symbol`, `footprint` and `reference` stay the same. Returns the mapping `id`. |
 | `cad_remove` | `part_id`, `id` | Draft parts only. |
 
+### Your account
+
+| Action  | Fields | Notes |
+| ------- | ------ | ----- |
+| `theme` | `theme`: `system`, `light` or `dark` | The web interface's colour theme for your account (every role). `GET /api/state` returns it as `me.theme`. |
+
 ## Files: `POST /api/upload`
 
 Attach a file (up to 20 MB) by sending its raw bytes:

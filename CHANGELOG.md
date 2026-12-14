@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Dark mode** (schema 14). Under **My account → Appearance**, each user chooses *Match
+  system* (the default), *Light* or *Dark*; the choice is saved with the account. New action
+  `theme`. All colours are now CSS variables. The file type selector on part pages no longer
+  stretches across the row.
 - **Documentation reorganised** into `docs/` (installation, user guide, data and backups,
   agents, development), with screenshots; `API.md` and `EXPORTS.md` moved to `docs/api.md` and
   `docs/exports.md`. The README is now a short overview.

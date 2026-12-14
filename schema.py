@@ -6,7 +6,7 @@ UPGRADES; an older database must first be upgraded by an older release of the Pa
 
 import accounts
 
-VERSION = 13
+VERSION = 14
 OLDEST = 13  # The oldest version this release upgrades (see UPGRADES).
 
 SCHEMA = """
@@ -15,7 +15,8 @@ CREATE TABLE users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK(role IN ('superadmin','admin','editor','drafter','viewer')),
   active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
-  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('system','light','dark')));
 CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
   credential_hash TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -116,9 +117,25 @@ CREATE TABLE cad_mappings (
 CREATE UNIQUE INDEX cad_default ON cad_mappings(part_id) WHERE is_default=1;
 """
 
-# Upgrades from each version to the next: version -> function(connection). Empty while
-# every database is at VERSION.
-UPGRADES = {}
+
+def upgrade_13(c):
+    """Schema 14: each user's colour theme (My account → Appearance)."""
+    if not c.in_transaction:
+        c.execute('BEGIN IMMEDIATE')
+    try:
+        c.execute(
+            "ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'system' "
+            "CHECK(theme IN ('system','light','dark'))"
+        )
+        c.execute('PRAGMA user_version=14')
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+
+
+# Upgrades from each version to the next: version -> function(connection).
+UPGRADES = {13: upgrade_13}
 
 
 def init(c, username, password):

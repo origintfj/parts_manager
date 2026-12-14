@@ -62,6 +62,10 @@ The browser UI is a single page (`static/app.js`). Part and BOM pages are built 
 each adding sections (see the comment at the top of `app.js`), and have their own address
 (`#part/<part number>`, `#bom/<id>`) so the browser's history works.
 
+Colours are CSS variables at the top of `style.css`, with a dark palette that applies when
+the user chooses Dark, or Match system on a device in dark mode. `theme.js` loads before the
+page draws and applies the browser's last choice, so pages do not flash light first.
+
 The schema version is stored in SQLite's `PRAGMA user_version`. `schema.py` creates a new
 database whole, and upgrades one from the previous version only (`UPGRADES`). When changing
 the schema, change `SCHEMA` and add the upgrade from the current version; once every database

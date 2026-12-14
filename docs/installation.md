@@ -74,7 +74,8 @@ Sign in as the administrator and work through the sidebar:
    [backup snapshot](data-and-backups.md#backups).
 4. **CEMs** — optional: the contract manufacturers that assemble your boards; see
    [CEM exports](exports.md).
-5. **My account** — change your own password and create personal API tokens.
+5. **My account** — choose a light or dark colour theme, change your own password and create
+   personal API tokens.
 
 ## Users and roles
 

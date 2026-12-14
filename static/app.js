@@ -209,7 +209,18 @@ function bindForm(selector, action, after) {
 }
 async function refresh() {
   state = await api('/api/state');
+  applyTheme(state.me.theme);
   render();
+}
+// The account's colour theme: system, light or dark (see theme.js and style.css). Kept in
+// this browser too, so the next page load starts in the right colours.
+function applyTheme(theme = 'system') {
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem('parts-theme', theme);
+  } catch {
+    // Private browsing: the account setting still applies once the page has loaded.
+  }
 }
 function baseRender() {
   const cats = [...new Set(state.parts.map((p) => p.category).filter(Boolean))].sort();
@@ -606,7 +617,16 @@ async function showAccount() {
     date = (t) => (t ? new Date(t * 1000).toLocaleString() : '—');
   open(
     'My account',
-    `<p>Signed in as <strong>${esc(state.me.username)}</strong> · ${esc(state.me.role)}</p><form id="password-form"><div class="grid">${field('Current password (leave blank if already empty)', 'current_password', '', 'password', false)}${field(passwordLabel('New password'), 'password', '', 'password', !state.password_policy.allow_empty)}${emptyPasswordControl()}</div><p class="muted">After changing your password, sign in again. Use Switch user in the sidebar to change accounts.</p><div class="actions"><button type="submit" class="primary">Change password</button></div></form>` +
+    `<p>Signed in as <strong>${esc(state.me.username)}</strong> · ${esc(state.me.role)}</p><h3>Appearance</h3>${selectField(
+      'Colour theme',
+      'theme',
+      [
+        ['system', 'Match system (light or dark, as set on this device)'],
+        ['light', 'Light'],
+        ['dark', 'Dark'],
+      ],
+      state.me.theme
+    )}<h3>Password</h3><form id="password-form"><div class="grid">${field('Current password (leave blank if already empty)', 'current_password', '', 'password', false)}${field(passwordLabel('New password'), 'password', '', 'password', !state.password_policy.allow_empty)}${emptyPasswordControl()}</div><p class="muted">After changing your password, sign in again. Use Switch user in the sidebar to change accounts.</p><div class="actions"><button type="submit" class="primary">Change password</button></div></form>` +
       `<h3>API tokens</h3><p class="muted">For scripts and AI agents. A token acts as you, with your role (${esc(state.me.role)}), through the HTTP API described in docs/api.md. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. Anyone holding it can do what you can, so keep it private and revoke it when no longer needed.</p>${
         tokens.length
           ? table(
@@ -621,6 +641,13 @@ async function showAccount() {
           : '<p>No API tokens yet.</p>'
       }<form id="api-token-form"><div class="grid">${field('Token name (e.g. Parts agent)', 'name', '', 'text', true)}${field('Expires after (days, 0 = never; max 3650)', 'days', 90, 'number', true)}</div><div class="actions"><button type="submit">Create API token</button></div></form><div id="api-token-result"></div>`
   );
+  $('#dialog-body [name="theme"]').onchange = (e) =>
+    guard(async () => {
+      await save({ action: 'theme', theme: e.target.value });
+      state.me.theme = e.target.value;
+      applyTheme(e.target.value);
+      toast('Theme saved');
+    });
   $('#password-form').onsubmit = (e) =>
     guard(async () => {
       e.preventDefault();

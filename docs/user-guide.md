@@ -12,6 +12,10 @@
 What you can do depends on your role; see [Users and roles](installation.md#users-and-roles).
 Buttons for things your role cannot do are hidden.
 
+**Light or dark:** under **My account → Appearance**, choose *Match system* (the default:
+light or dark as set on the device you are using), *Light* or *Dark*. The choice is saved
+with your account, so it follows you to other devices.
+
 ## Finding your way around
 
 The **Parts catalogue** lists every part with its lifecycle, manufacturer part number,

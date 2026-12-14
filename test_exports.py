@@ -145,7 +145,7 @@ class ExportTests(unittest.TestCase):
 
     def test_schema_13(self):
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 13)
+            self.assertGreaterEqual(c.execute('PRAGMA user_version').fetchone()[0], 13)
             columns = {r[1] for r in c.execute('PRAGMA table_info(offers)')}
         self.assertTrue({'cem_id', 'preferred', 'rot_offset', 'x_offset', 'y_offset'} <= columns)
 
