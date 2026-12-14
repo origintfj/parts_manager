@@ -447,7 +447,7 @@ async function baseShowBom(id) {
               const p = state.parts.find((p) => p.id === l.part_id),
                 need = l.quantity * n,
                 short = Math.max(0, need - p.quantity);
-              return `<tr><td>${partLink(p.id, p.ipn)}<div class="muted">${esc(l.refs)}</div></td><td>${l.quantity}</td><td>${need}</td><td>${p.quantity}</td><td><span class="badge ${short ? 'warn' : 'good'}">${short}</span></td><td><button data-remove-line="${l.id}">Remove</button></td></tr>`;
+              return `<tr><td>${partLink(p.id, p.ipn)}<div class="muted refs">${esc(l.refs)}</div></td><td>${l.quantity}</td><td>${need}</td><td>${p.quantity}</td><td><span class="badge ${short ? 'warn' : 'good'}">${short}</span></td><td><button data-remove-line="${l.id}">Remove</button></td></tr>`;
             })
             .join('')
         )
@@ -690,10 +690,8 @@ async function lifecycleShowPart(id) {
   if (!writable && p.lifecycle !== 'draft') $('#edit-part').hidden = true;
   const panel = document.createElement('section');
   panel.id = 'sec-lifecycle';
-  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}${p.lifecycle === 'draft' && p.agent_edit ? ' · <span class="badge">Open to drafters</span>' : ''}</p>` : ''}${(can(p, 'lifecycle') && p.lifecycle !== 'obsolete') || can(p, 'delete') || isSuper() ? `<div class="actions">${can(p, 'lifecycle') && p.lifecycle !== 'active' && (p.lifecycle === 'draft' || isSuper()) ? `<button id="release-part" class="primary">${p.lifecycle === 'draft' ? 'Release as Active' : 'Make Active again'}</button>` : ''}${can(p, 'lifecycle') && p.lifecycle !== 'obsolete' ? '<button id="obsolete-part">Mark Obsolete</button>' : ''}${isSuper() && p.lifecycle !== 'draft' ? '<button id="draft-part">Move back to Draft</button>' : ''}${can(p, 'delete') ? `<button id="delete-part" class="danger">Delete ${p.lifecycle === 'draft' ? 'draft' : 'part'}</button>` : ''}</div>` : ''}${isSuper() && p.lifecycle !== 'draft' ? `<p class="callout">As a super administrator you can change everything on this ${esc(p.lifecycle)} part. Every change is recorded in its change history.</p>` : ''}${isSuper() ? '' : '<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused, even when a draft is deleted.</p>'}${p.lifecycle !== 'draft' && !writable && can(p, 'cad_details') ? `<p class="callout">You can still change each CAD mapping’s value, datasheet, simulation, preferred and enabled settings on this ${esc(p.lifecycle)} part.<br><button type="button" id="goto-cad">Edit CAD mapping settings</button></p>` : ''}`;
+  panel.innerHTML = `<h3>Lifecycle: ${esc(p.lifecycle)}</h3>${p.created_by_name ? `<p class="muted">Created by ${esc(p.created_by_name)}${p.lifecycle === 'draft' && p.agent_edit ? ' · <span class="badge">Open to drafters</span>' : ''}</p>` : ''}${(can(p, 'lifecycle') && p.lifecycle !== 'obsolete') || can(p, 'delete') || isSuper() ? `<div class="actions">${can(p, 'lifecycle') && p.lifecycle !== 'active' && (p.lifecycle === 'draft' || isSuper()) ? `<button id="release-part" class="primary">${p.lifecycle === 'draft' ? 'Release as Active' : 'Make Active again'}</button>` : ''}${can(p, 'lifecycle') && p.lifecycle !== 'obsolete' ? '<button id="obsolete-part">Mark Obsolete</button>' : ''}${isSuper() && p.lifecycle !== 'draft' ? '<button id="draft-part">Move back to Draft</button>' : ''}${can(p, 'delete') ? `<button id="delete-part" class="danger">Delete ${p.lifecycle === 'draft' ? 'draft' : 'part'}</button>` : ''}</div>` : ''}${isSuper() && p.lifecycle !== 'draft' ? `<p class="callout">As a super administrator you can change everything on this ${esc(p.lifecycle)} part. Every change is recorded in its change history.</p>` : ''}${isSuper() ? '' : '<p class="muted">Released specifications and BOMs are locked. Create a new revision for changes. Part numbers are never reused, even when a draft is deleted.</p>'}`;
   $('#page-body').prepend(panel);
-  if ($('#goto-cad'))
-    $('#goto-cad').onclick = () => $('#cad-section')?.scrollIntoView({ behavior: 'smooth' });
   const transition = (target) =>
     guard(async () => {
       if (
@@ -1037,7 +1035,8 @@ function importCSV(kind, partId) {
 $('#import-parts').onclick = () => importCSV('parts');
 
 // Arrange the part page: the summary across the top, the specification-side sections
-// and the stock-side sections in two columns, then the long lists folded away. Forms for
+// and the stock-side sections in two columns, CAD mappings below them, then the long
+// lists folded away. Forms for
 // adding stock, suppliers and files open from a + button.
 function layOutPart(changes) {
   const body = $('#page-body'),
@@ -1050,10 +1049,12 @@ function layOutPart(changes) {
     columns = document.createElement('div');
   columns.className = 'part-columns';
   columns.append(
-    column(['#sec-lifecycle', '#sec-bom', '#cad-section', '#sec-cem']),
+    column(['#sec-lifecycle', '#sec-bom', '#sec-cem']),
     column(['#sec-stock', '#sec-suppliers', '#sec-files'])
   );
   get('#sec-overview').after(columns);
+  // CAD mappings have the widest table, so they get the full width.
+  columns.after(get('#cad-section'));
   for (const [id, label] of [
     ['#sec-where', 'Where used'],
     ['#sec-stock-history', `Stock history (${partDetail.movements.length})`],

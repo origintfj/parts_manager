@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Part page: CAD mappings use the full width below the two columns, and the duplicate note
+  about editing released CAD mappings is gone. BOM pages wrap long reference designator lists
+  instead of pushing the Remove buttons off the page.
 - **Parts and BOMs open as pages** in the main window instead of a pop-up. The part page shows
   the summary on top, lifecycle, BOM and CAD mappings beside stock, suppliers and files, and
   folds away where-used, stock history and change history. Forms for adjusting stock, adding

@@ -390,6 +390,18 @@ h3 {
 .table-wrap {
   overflow: auto;
 }
+/* Reference designator lists have no spaces to break at. */
+.refs {
+  overflow-wrap: anywhere;
+}
+/* Tables share half the part page. */
+.part-columns td,
+.part-columns th {
+  padding: 12px 10px;
+}
+#cad-section {
+  margin-top: 8px;
+}
 .sr-only {
   position: absolute;
   width: 1px;
