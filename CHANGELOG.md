@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fab files from the bare board.** A CEM export now also finds the position file and the
+  Gerbers on the parts on the assembly's BOM, normally the bare board (`PCB-…`), so they can
+  live on the board instead of on every assembly built from it. There must still be exactly
+  one position file between the assembly and its BOM parts. Scripts receive those files in
+  `data["attachments"]`, each with a new `part` field, and may copy them. The JLCPCB script
+  takes the single Gerbers file from wherever it is, says which in the report, and stops if
+  there are two. Upload the new `cem_scripts/jlcpcb.star` as the JLCPCB script.
 - **Preview images** (schema 15). Parts can have PNG, JPEG or WebP images, such as 3D renders
   of a board, shown beside the notes with a full-size viewer. One is the main image (**Make
   main**). Images stay editable after release, are copied to new revisions, and are included

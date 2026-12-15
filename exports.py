@@ -1,9 +1,10 @@
 """CEM exports: an assembly's BOM and placements, formatted by the CEM's own script.
 
 The Parts Manager gathers the data (BOM lines from the database, placements from the
-assembly's position file attachment, each part's supplier entries for that CEM) and
-checks that the BOM and the position file agree. The CEM's Starlark script, run in
-sandbox.py, then returns the files to produce. The Parts Manager builds them into one
+position file, each part's supplier entries for that CEM) and checks that the BOM and the
+position file agree. The fab files (position file, Gerbers) may be attached to the
+assembly or to a part on its BOM, normally the bare board. The CEM's Starlark script, run
+in sandbox.py, then returns the files to produce. The Parts Manager builds them into one
 zip: text the script wrote, attachments it named (copied unchanged) and nested zips.
 """
 
@@ -27,6 +28,8 @@ MAX_ENTRIES = 500
 MAX_BYTES = 100 * 1024 * 1024
 MAX_POSITION_FILE = 5 * 1024 * 1024
 POSITION_COLUMNS = ('Ref', 'PosX', 'PosY', 'Rot', 'Side')
+# Files of these types on a BOM part (normally the bare board) are offered to the script too.
+FAB_KINDS = ('gerbers', 'position')
 REF_SPLIT = re.compile(r'[\s,;]+')
 
 
@@ -130,11 +133,34 @@ def zip_members(path):
         return []
 
 
+def fab_files(c, part, lines):
+    """The assembly's files, then the fab files (FAB_KINDS) of the parts on its BOM."""
+    files = [
+        {**dict(f), 'part': part['ipn']}
+        for f in c.execute(
+            'SELECT id,name,kind,stored FROM attachments WHERE part_id=? AND deleted IS NULL '
+            'ORDER BY id',
+            (part['id'],),
+        )
+    ]
+    for line in lines:
+        files += [
+            {**dict(f), 'part': line['ipn']}
+            for f in c.execute(
+                'SELECT id,name,kind,stored FROM attachments WHERE part_id=? AND deleted IS NULL '
+                f'AND kind IN ({",".join("?" * len(FAB_KINDS))}) ORDER BY id',
+                (line['part_id'], *FAB_KINDS),
+            )
+        ]
+    return files
+
+
 def gather(c, data_dir, part, cem):
     """Everything the script receives, after checking the BOM against the position file.
 
     Raises ExportError listing every problem found. Also returns notes for the report
-    (placements left out because they are not in the BOM, BOM lines with no designators).
+    (placements left out because they are not in the BOM, BOM lines with no designators)
+    and the files the script may copy, by id.
     """
     problems, notes = [], []
     bom = c.execute('SELECT id FROM boms WHERE assembly_id=?', (part['id'],)).fetchone()
@@ -151,17 +177,14 @@ def gather(c, data_dir, part, cem):
         ).fetchall()
     if not lines:
         problems.append(f'{part["ipn"]} has no BOM lines. Import or add its BOM first.')
-    files = c.execute(
-        'SELECT id,name,kind,stored FROM attachments WHERE part_id=? AND deleted IS NULL '
-        'ORDER BY id',
-        (part['id'],),
-    ).fetchall()
+    files = fab_files(c, part, lines)
     positions = [f for f in files if f['kind'] == 'position']
     rows = []
     if len(positions) != 1:
+        found = ', '.join(f'{f["name"]} on {f["part"]}' for f in positions)
         problems.append(
-            f'Mark exactly one of {part["ipn"]}’s files as its position file '
-            f'(found {len(positions)}).'
+            f'Mark exactly one position file, on {part["ipn"]} or on its bare board '
+            f'(found {len(positions)}{": " + found if found else ""}).'
         )
     else:
         try:
@@ -233,6 +256,7 @@ def gather(c, data_dir, part, cem):
             'id': f['id'],
             'name': f['name'],
             'kind': f['kind'],
+            'part': f['part'],
             'members': zip_members(data_dir / 'attachments' / f['stored'])
             if f['name'].lower().endswith('.zip')
             else [],
@@ -257,7 +281,7 @@ def gather(c, data_dir, part, cem):
         # The checks' own notes, for a script that writes a report file.
         'notes': notes,
     }
-    return data, notes
+    return data, notes, {f['id']: f for f in files}
 
 
 def natural(ref):
@@ -307,7 +331,10 @@ def build(entries, attachments, data_dir, budget, depth=0):
         else:
             source = attachments.get(entry['attachment'])
             if not source:
-                raise ValueError(f'{path}: attachment {entry["attachment"]!r} is not on this part.')
+                raise ValueError(
+                    f'{path}: attachment {entry["attachment"]!r} is not on this part, '
+                    'nor a fab file of a part on its BOM.'
+                )
             stored = data_dir / 'attachments' / source['stored']
             if 'member' in entry:
                 try:
@@ -354,20 +381,13 @@ def prepare(c, data_dir, part_id, cem_id, source=None):
         if not row:
             raise ExportError([f'{cem["name"]} has no export script yet. Ask an administrator.'])
         version, source = row['version'], row['source']
-    data, notes = gather(c, data_dir, part, cem)
+    data, notes, attachments = gather(c, data_dir, part, cem)
     result = sandbox('run', source, data)
     if not isinstance(result, dict) or 'files' not in result:
         raise ExportError(['The script must return a dict with "files".'])
     report = result.get('report', [])
     if not isinstance(report, list) or not all(isinstance(r, str) for r in report):
         raise ExportError(['The script’s "report" must be a list of strings.'])
-    attachments = {
-        f['id']: f
-        for f in c.execute(
-            'SELECT id,name,stored FROM attachments WHERE part_id=? AND deleted IS NULL',
-            (part['id'],),
-        )
-    }
     try:
         files = build(result['files'], attachments, data_dir, {'entries': 0, 'bytes': 0})
     except ValueError as e:

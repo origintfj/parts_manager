@@ -16,14 +16,23 @@ The example for JLCPCB is [`cem_scripts/jlcpcb.star`](../cem_scripts/jlcpcb.star
 3. **Link the supplier entries.** Each part needs a supplier entry linked to the CEM (choose it
    under **CEM** when adding or editing the entry), whose supplier part number is the CEM's part
    number (for JLCPCB, the LCSC `C…` number).
-4. **Prepare the assembly.** On the assembly part (for example `PCA-000000-00`):
-   - give it its BOM;
-   - attach KiCad's position file and set its type to **Position file**;
-   - attach the Gerbers zip and set its type to **Gerbers**;
+4. **Prepare the bare board.** The position file and the Gerbers come from the board layout,
+   so they belong on the bare board part (for example `PCB-000000-00`):
+   - attach KiCad's position file, for both sides and including parts that are not fitted,
+     and set its type to **Position file**;
+   - attach the Gerbers zip and set its type to **Gerbers**.
+5. **Prepare the assembly.** On the assembly part (for example `PCA-000000-00`):
+   - give it its BOM, including the bare board (quantity 1, no designators);
    - under **Assembly exports**, add the CEM.
 
-   Files are locked on release, so the position file, the BOM and the Gerbers are frozen
-   together.
+   The export takes the position file and the Gerbers from the bare board on the BOM, so each
+   new revision of the assembly picks up the board it lists. The BOM decides which placements
+   are used, so one board's position file serves every assembly built from it. Files can
+   also be attached to the assembly itself, but there must be only one position file and one
+   Gerbers file between the assembly and its BOM parts.
+
+   Files are locked on release, so a released board's position file and Gerbers, and a
+   released assembly's BOM, are frozen.
 
 ## The position file
 
@@ -44,7 +53,8 @@ Before the script runs, the Parts Manager checks the following. The script canno
 checks. Every problem found is listed, and nothing is produced until they are fixed.
 
 - The assembly has BOM lines.
-- Exactly one of its files is marked as the position file, and it reads correctly.
+- Exactly one position file is marked, on the assembly or on a part on its BOM, and it reads
+  correctly.
 - No designator appears twice, in the position file or across BOM lines.
 - Each BOM line with designators has as many of them as its quantity.
 - Every designator in the BOM is in the position file.
@@ -92,7 +102,9 @@ A script defines `export(data)` and returns:
 ```
 
 Paths can contain folders (`a/b.csv`) but cannot start with `/` or contain `..`, `\` or `:`.
-An export is limited to 500 files and 100 MB. Attachments must belong to the assembly.
+An export is limited to 500 files and 100 MB. Attachments must be the assembly's own files,
+or fab files (Gerbers and position files) of parts on its BOM: the ones listed in
+`data["attachments"]`.
 
 ### `data`
 
@@ -118,8 +130,9 @@ An export is limited to 500 files and 100 MB. Attachments must belong to the ass
         {"ref": "R1", "ipn": "RES-000002-00", "value": "10k", "package": "R_0402_1005Metric",
          "x": 187.5, "y": -154.5, "rotation": 0.0, "side": "top"},   # "top" or "bottom"; mm, degrees
     ],
-    "attachments": [                  # the assembly's files
-        {"id": 47, "name": "gerbers.zip", "kind": "gerbers", "members": ["board-F_Cu.gtl", …]},
+    "attachments": [                  # the assembly's files, then its BOM parts' fab files
+        {"id": 47, "name": "gerbers.zip", "kind": "gerbers", "part": "PCB-000000-00",
+         "members": ["board-F_Cu.gtl", …]},   # part: the part the file is attached to
     ],                                # kind: "", datasheet, schematic, gerbers, position, drawing
     "notes": ["…"],                   # the checks' notes, e.g. placements left out
 }

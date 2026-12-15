@@ -231,12 +231,61 @@ class ExportTests(unittest.TestCase):
         self.assertIn('(found 0)', r['error'])
         self.act(action='attachment_kind', id=self.position, kind='position')
         self.act(action='attachment_kind', id=self.gerbers, kind='position')
-        self.assertIn('(found 2)', self.export(preview=True)[1]['error'])
+        self.assertIn('(found 2: board-pos.csv on PCA-000000-00', self.export(True)[1]['error'])
         self.act(action='attachment_kind', id=self.gerbers, kind='gerbers')
         bad = self.upload(self.pca, 'old.pos', b'### Footprint positions\n', '')
         self.act(action='attachment_kind', id=self.position, kind='')
         self.act(action='attachment_kind', id=bad, kind='position')
         self.assertIn('Missing: Ref, PosX', self.export(preview=True)[1]['error'])
+
+    def test_fab_files_can_be_on_the_bare_board(self):
+        """The position file and Gerbers may be on a part on the BOM instead of the assembly."""
+        self.act(action='prefix', code='PCB', description='Bare boards')
+        board = self.act(action='part', prefix_id=5, description='Controller PCB')['id']
+        with app.connect() as c:
+            bom = c.execute('SELECT id FROM boms WHERE assembly_id=?', (self.pca,)).fetchone()[0]
+        self.act(action='line', bom_id=bom, part_id=board, quantity=1)
+        self.upload(board, 'datasheet.pdf', b'%PDF', 'datasheet')  # Not a fab file: not offered.
+        board_pos = self.upload(board, 'pcb-pos.csv', POSITIONS.encode(), 'position')
+        self.act(action='delete_attachment', id=self.position)
+        board_gerbers = self.upload(board, 'pcb-gerbers.zip', gerbers(), 'gerbers')
+        # A Gerbers file on both the assembly and the board is refused.
+        status, r = self.export(preview=True)
+        self.assertEqual(status, 400)
+        self.assertIn(
+            'board-gerbers.zip on PCA-000000-00, pcb-gerbers.zip on PCB-000000-00', r['error']
+        )
+        self.act(action='delete_attachment', id=self.gerbers)
+        status, data = self.export()
+        self.assertEqual(status, 200, data)
+        z = zipfile.ZipFile(io.BytesIO(data))
+        self.assertEqual(z.read('PCA-000000-00_gerbers.zip'), gerbers())
+        self.assertIn(
+            'Gerbers: pcb-gerbers.zip from PCB-000000-00.', z.read('export-report.txt').decode()
+        )
+        cpl = list(csv.reader(io.StringIO(z.read('PCA-000000-00_CPL_JLCPCB.csv').decode())))
+        self.assertEqual([row[0] for row in cpl[1:]], ['D1', 'R1', 'R2', 'U1'])
+        with app.connect() as c:
+            data, notes, files = exports.gather(
+                c,
+                app.DATA,
+                c.execute('SELECT * FROM parts WHERE id=?', (self.pca,)).fetchone(),
+                c.execute('SELECT * FROM cems WHERE id=?', (self.jlc,)).fetchone(),
+            )
+        self.assertEqual(
+            [(a['name'], a['kind'], a['part']) for a in data['attachments']],
+            [
+                ('pcb-pos.csv', 'position', 'PCB-000000-00'),
+                ('pcb-gerbers.zip', 'gerbers', 'PCB-000000-00'),
+            ],
+        )
+        self.assertEqual(set(files), {board_pos, board_gerbers})
+        # Two position files (assembly and board) are refused, naming both.
+        self.upload(self.pca, 'board-pos.csv', POSITIONS.encode(), 'position')
+        self.assertIn(
+            '(found 2: board-pos.csv on PCA-000000-00, pcb-pos.csv on PCB-000000-00)',
+            self.export(preview=True)[1]['error'],
+        )
 
     def test_script_requires_part_numbers(self):
         with app.connect() as c:

@@ -150,7 +150,9 @@ assemblies and across all revisions.
 Administrators add the contract manufacturers (CEMs) that assemble boards under **CEMs**,
 each with an export script that writes its BOM and placement files. On an assembly part,
 **Assembly exports** lists the CEMs that can build it. **Export…** checks the BOM against the
-file marked as the position file, shows what will be produced, and downloads a zip. Each
+file marked as the position file, shows what will be produced, and downloads a zip. The
+position file and Gerbers are normally attached to the bare board on the assembly's BOM, so
+one board's files serve every assembly built from it. Each
 download is recorded in the part's change history. See [CEM exports](exports.md) for setting
 up, the checks, placement corrections and writing scripts. A JLCPCB script is included in
 [`cem_scripts/`](../cem_scripts).

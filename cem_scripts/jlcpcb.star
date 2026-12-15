@@ -3,7 +3,7 @@
 # Produces, in one zip:
 #   <assembly>_BOM_JLCPCB.csv   Comment, Designator, Footprint, JLCPCB Part #
 #   <assembly>_CPL_JLCPCB.csv   Designator, Mid X, Mid Y, Layer, Rotation
-#   <assembly>_gerbers.zip      the assembly's Gerbers attachment, unchanged
+#   <assembly>_gerbers.zip      the Gerbers file, from the assembly or its bare board, unchanged
 #   export-report.txt           what was left out or corrected
 # The column headers and value formats follow JLCPCB's sample BOM and CPL files
 # (Sample-BOM_JLCSMT.xlsx and Sample-CPL_JLCSMT.xlsx from jlcpcb.com/help).
@@ -78,10 +78,14 @@ def export(data):
         {"path": ipn + "_CPL_JLCPCB.csv", "text": csv(cpl)},
     ]
     gerbers = [a for a in data["attachments"] if a["kind"] == "gerbers"]
-    if len(gerbers) == 1:
+    if len(gerbers) > 1:
+        fail("More than one Gerbers file: %s. Keep one, normally on the bare board." % ", ".join(
+            ["%s on %s" % (a["name"], a["part"]) for a in gerbers]))
+    if gerbers:
         files.append({"path": ipn + "_gerbers.zip", "attachment": gerbers[0]["id"]})
+        report.append("Gerbers: %s from %s." % (gerbers[0]["name"], gerbers[0]["part"]))
     else:
-        report.append("No single Gerbers file is marked on %s, so none is included." % ipn)
+        report.append("No Gerbers file on %s or its bare board, so none is included." % ipn)
 
     report.insert(0, "%s for %s: %d BOM lines, %d placements." % (ipn, cem, len(bom) - 1, len(cpl) - 1))
     files.append({"path": "export-report.txt", "text": "\n".join(data["notes"] + report) + "\n"})
