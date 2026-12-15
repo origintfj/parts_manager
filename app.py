@@ -27,6 +27,7 @@ import cems
 import csv_imports
 import exports
 import history
+import images
 import permissions
 import schema
 import sessions
@@ -93,6 +94,7 @@ def init():
     accounts.password_policy()  # Fail clearly on invalid installation policy.
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / 'attachments').mkdir(exist_ok=True)
+    (DATA / 'images').mkdir(exist_ok=True)
     with connect() as c:
         schema.init(c, USER, PASSWORD)
         sessions.prune(c)
@@ -127,13 +129,24 @@ def write_snapshot(out):
         dest.close()
         with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
             z.write(copy, 'data/parts.sqlite3')
-            for folder in ('attachments', 'branding'):
+            for folder in ('attachments', 'images', 'branding'):
                 z.writestr(f'data/{folder}/', '')
                 for f in sorted((DATA / folder).glob('*')) if (DATA / folder).is_dir() else []:
                     try:
                         z.write(f, f'data/{folder}/{f.name}')
                     except FileNotFoundError:
                         pass  # Deleted since the database was copied.
+
+
+def viewable(data):
+    """The type to show a file as in the browser, or None to download it."""
+    if data.startswith(b'%PDF-'):
+        return 'application/pdf'
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if data.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    return None
 
 
 def csv_safe(value):
@@ -221,6 +234,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(STATIC / name, mime)
         if url.path.startswith('/attachment/'):
             route = Handler.get_attachment
+        elif url.path.startswith('/image/'):
+            route = Handler.get_image
         elif url.path.startswith('/api/parts/'):
             route = Handler.get_part_detail
         else:
@@ -325,6 +340,7 @@ class Handler(BaseHTTPRequestHandler):
             (part_id,),
         )
         result['cems'] = cems.part_cems(c, part_id)
+        result['images'] = images.listing(c, part_id)
         if permissions.is_admin(self.user):
             result['deleted_attachments'] = catalogue.deleted_attachments(c, part_id)
         part = c.execute('SELECT * FROM parts WHERE id=?', (part_id,)).fetchone()
@@ -343,17 +359,31 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(rows(c, 'SELECT * FROM lines WHERE bom_id=?', (int(qs['id'][0]),)))
 
     def get_attachment(self, c, qs, path):
-        attachment_id = int(path.split('/')[-1])
-        row = c.execute('SELECT * FROM attachments WHERE id=?', (attachment_id,)).fetchone()
+        """Download a file: /attachment/<id>. /attachment/<id>/view shows it in the browser
+        instead if it is a PDF, PNG or JPEG, judged by its content so that nothing uploaded
+        can run as part of the app; anything else is downloaded as usual."""
+        parts = path.split('/')[2:]
+        if len(parts) not in (1, 2) or parts[1:] not in ([], ['view']):
+            return self.send(404, 'Not found', TEXT)
+        row = c.execute('SELECT * FROM attachments WHERE id=?', (int(parts[0]),)).fetchone()
         # Deleted files stay downloadable for administrators, who can restore them.
         if not row or (row['deleted'] and not permissions.is_admin(self.user)):
             return self.send(404, 'Not found', TEXT)
-        disposition = "attachment; filename*=UTF-8''" + quote(row['name'], safe='')
-        self.send_file(
-            DATA / 'attachments' / row['stored'],
-            'application/octet-stream',
-            {'Content-Disposition': disposition},
+        data = (DATA / 'attachments' / row['stored']).read_bytes()
+        mime = viewable(data) if parts[1:] == ['view'] else None
+        disposition = ('inline' if mime else 'attachment') + "; filename*=UTF-8''"
+        self.send(
+            200,
+            data,
+            mime or 'application/octet-stream',
+            {'Content-Disposition': disposition + quote(row['name'], safe='')},
         )
+
+    def get_image(self, c, qs, path):
+        row = c.execute('SELECT * FROM images WHERE id=?', (int(path.split('/')[-1]),)).fetchone()
+        if not row:
+            return self.send(404, 'Not found', TEXT)
+        self.send_file(DATA / 'images' / row['stored'], row['mime'])
 
     def get_cem(self, c, qs, path):
         self.send_json(cems.detail(c, qs['id'][0]))
@@ -439,6 +469,7 @@ class Handler(BaseHTTPRequestHandler):
         self.stored = None  # File written by this request, removed if it fails.
         self.copied = []  # Files copied by this request, removed if it fails.
         self.unused_files = []  # Attachment files to remove once the change is committed.
+        self.unused_images = []  # Image files, likewise.
         try:
             length = int(self.headers.get('Content-Length', '0'))
             if signing_in and length > MAX_LOGIN_BODY:
@@ -455,6 +486,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = route(self, c, body, parse_qs(url.query))
             for name in self.unused_files:
                 (DATA / 'attachments' / name).unlink(missing_ok=True)
+            for name in self.unused_images:
+                (DATA / 'images' / name).unlink(missing_ok=True)
             if result is not None:
                 self.send_json(result)
             if url.path == '/api/logo' or (url.path == '/api/action' and self.action == 'settings'):
@@ -483,15 +516,16 @@ class Handler(BaseHTTPRequestHandler):
             if path:
                 path.unlink(missing_ok=True)
 
-    def copy_file(self, c, source, copy):
-        """Copy an attachment's stored file before the change that refers to it is committed."""
-        folder = DATA / 'attachments'
+    def copy_file(self, c, source, copy, table='attachments'):
+        """Copy an attachment's (or image's) stored file before the change that refers to it
+        is committed. The table's name is also its folder in the data folder."""
+        folder = DATA / table
         self.copied.append(folder / copy)
         try:
             shutil.copyfile(folder / source, folder / copy)
         except FileNotFoundError:
             # Already missing from the data folder: leave it off the new revision.
-            c.execute('DELETE FROM attachments WHERE stored=?', (copy,))
+            c.execute(f'DELETE FROM {table} WHERE stored=?', (copy,))
 
     def json_body(self, body, require_json_type=True):
         if require_json_type and self.headers.get_content_type() != 'application/json':
@@ -585,6 +619,21 @@ class Handler(BaseHTTPRequestHandler):
         )
         return {'ok': True, 'id': attachment_id, 'part': catalogue.detail(c, self.user, part)}
 
+    def post_image(self, c, body, qs):
+        self.require_writer()
+        part = catalogue.find(c, qs['part_id'][0])
+        name = qs['name'][0].replace('\\', '/').split('/')[-1]
+        if not name or len(name) > 255:
+            raise ValueError('Invalid filename.')
+        images.mime(body)
+        if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
+            raise ValueError('Part not found.')
+        permissions.require(c, self.user, part, 'images')
+        self.stored = DATA / 'images' / secrets.token_hex(24)
+        self.stored.write_bytes(body)
+        image_id = images.add(c, self.user, part, name, body, self.stored.name)
+        return {'ok': True, 'id': image_id, 'part': catalogue.detail(c, self.user, part)}
+
     def post_action(self, c, body, qs):
         d = self.json_body(body)
         self.action = d.get('action')
@@ -598,9 +647,14 @@ class Handler(BaseHTTPRequestHandler):
         result = mutate(c, d, self.user)
         if self.action == 'delete_part':
             self.unused_files = result.pop('files')
+            self.unused_images = result.pop('image_files')
             return result
+        if self.action == 'image_delete':
+            self.unused_images = result.pop('files')
         for source, copy in result.pop('copy_files', []):
             self.copy_file(c, source, copy)
+        for source, copy in result.pop('copy_images', []):
+            self.copy_file(c, source, copy, 'images')
         # Return the part as it is now, so callers need not fetch it again.
         part_id = affected_part(c, d, result) or before
         if part_id:
@@ -648,6 +702,7 @@ class Handler(BaseHTTPRequestHandler):
         '/api/import': post_import,
         '/api/logo': post_logo,
         '/api/upload': post_upload,
+        '/api/image': post_image,
         '/api/action': post_action,
         '/api/export': post_export,
     }

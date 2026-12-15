@@ -6,7 +6,7 @@ UPGRADES; an older database must first be upgraded by an older release of the Pa
 
 import accounts
 
-VERSION = 14
+VERSION = 15
 OLDEST = 13  # The oldest version this release upgrades (see UPGRADES).
 
 SCHEMA = """
@@ -97,6 +97,11 @@ CREATE TABLE attachments (
   deleted TEXT, deleted_by INTEGER REFERENCES users(id),
   kind TEXT NOT NULL DEFAULT ''
     CHECK(kind IN ('','datasheet','schematic','gerbers','position','drawing')));
+CREATE TABLE images (
+  id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL REFERENCES parts(id),
+  name TEXT NOT NULL, stored TEXT UNIQUE NOT NULL, mime TEXT NOT NULL,
+  main INTEGER NOT NULL DEFAULT 0 CHECK(main IN (0,1)));
+CREATE UNIQUE INDEX image_main ON images(part_id) WHERE main=1;
 CREATE TABLE boms (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, notes TEXT NOT NULL DEFAULT '',
   assembly_id INTEGER REFERENCES parts(id));
@@ -134,8 +139,27 @@ def upgrade_13(c):
         raise
 
 
+def upgrade_14(c):
+    """Schema 15: preview images on parts."""
+    if not c.in_transaction:
+        c.execute('BEGIN IMMEDIATE')
+    try:
+        c.execute(
+            'CREATE TABLE images ('
+            'id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL REFERENCES parts(id), '
+            'name TEXT NOT NULL, stored TEXT UNIQUE NOT NULL, mime TEXT NOT NULL, '
+            'main INTEGER NOT NULL DEFAULT 0 CHECK(main IN (0,1)))'
+        )
+        c.execute('CREATE UNIQUE INDEX image_main ON images(part_id) WHERE main=1')
+        c.execute('PRAGMA user_version=15')
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+
+
 # Upgrades from each version to the next: version -> function(connection).
-UPGRADES = {13: upgrade_13}
+UPGRADES = {13: upgrade_13, 14: upgrade_14}
 
 
 def init(c, username, password):

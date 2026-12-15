@@ -39,7 +39,7 @@ class SnapshotTests(unittest.TestCase):
             restored = Path(tmp) / 'data'
             self.assertEqual(
                 sorted(p.name for p in restored.iterdir()),
-                ['attachments', 'branding', 'parts.sqlite3'],
+                ['attachments', 'branding', 'images', 'parts.sqlite3'],
             )
             # The live database is in WAL mode; the copy holds every change on its own.
             with sqlite3.connect(restored / 'parts.sqlite3') as c:

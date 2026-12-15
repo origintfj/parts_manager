@@ -541,6 +541,74 @@ h3 {
 .file select {
   width: auto;
 }
+.overview-body {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.overview-body > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.gallery {
+  flex: 0 0 360px;
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.gallery button {
+  padding: 0;
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.gallery img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.gallery-main {
+  aspect-ratio: 3 / 2;
+}
+.gallery-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.gallery-thumb {
+  width: 84px;
+  height: 56px;
+}
+.gallery-add input {
+  display: none;
+}
+dialog.wide {
+  width: min(1400px, 96vw);
+}
+.viewer img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(90vh - 220px);
+  margin: 0 auto;
+  object-fit: contain;
+}
+.viewer .actions {
+  align-items: center;
+  margin-top: 16px;
+}
+@media (max-width: 900px) {
+  .overview-body {
+    flex-direction: column;
+  }
+  .gallery {
+    flex-basis: auto;
+    width: 100%;
+  }
+}
 .danger {
   color: var(--danger);
   border-color: var(--danger-border);

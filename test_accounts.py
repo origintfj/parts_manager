@@ -81,11 +81,12 @@ class AccountsTest(unittest.TestCase):
 
     def test_schema_13_upgrade_adds_themes(self):
         with app.connect() as c:
+            c.execute('DROP TABLE images')
             c.execute('ALTER TABLE users DROP COLUMN theme')
             c.execute('PRAGMA user_version=13')
         app.init()
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 14)
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 15)
             self.assertEqual(c.execute('SELECT theme FROM users').fetchone()[0], 'system')
 
     def test_password_and_roles_over_http(self):

@@ -16,10 +16,11 @@ Everything the app stores is in one folder — `./data` next to `compose.yaml` u
 | `parts.sqlite3`                          | The database: parts, stock, BOMs, users, settings, tokens    |
 | `parts.sqlite3-wal`, `parts.sqlite3-shm` | SQLite write-ahead log; may hold recent changes not yet written to `parts.sqlite3` |
 | `attachments/`                           | Uploaded files (stored under random names; the database maps them to the original filename) |
+| `images/`                                | Preview images of parts (also under random names)            |
 | `branding/`                              | The company logo                                             |
 
-**Treat the folder as one unit.** The database refers to files in `attachments/` and
-`branding/`, and the `-wal` file can contain data that is not in `parts.sqlite3` yet. Copy,
+**Treat the folder as one unit.** The database refers to files in `attachments/`, `images/`
+and `branding/`, and the `-wal` file can contain data that is not in `parts.sqlite3` yet. Copy,
 move and back up the whole folder, with the container stopped (or use a snapshot, below).
 
 Keep the folder on a disk inside the NAS that runs the container (for example under
@@ -30,7 +31,7 @@ write-ahead log does not work reliably over SMB or NFS.
 
 **Snapshot from the web page:** administrators can open **Company settings** and click
 **Download snapshot**. This downloads `parts-manager-snapshot-<date>-<time>.zip` (UTC) holding
-a `data` folder with the database, attachments and logo as they are at that moment. It is safe
+a `data` folder with the database, attachments, images and logo as they are at that moment. It is safe
 to take while the app is in use: the database is copied with SQLite's backup function, so the
 copy is consistent and includes recent changes still in the `-wal` file. Each download is
 noted in the container log (`docker compose logs`). The zip contains password hashes and API

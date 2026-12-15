@@ -3,6 +3,7 @@
 - [Finding your way around](#finding-your-way-around)
 - [Parts and lifecycle](#parts-and-lifecycle)
 - [Stock, suppliers and files](#stock-suppliers-and-files)
+- [Preview images](#preview-images)
 - [Change history and undo](#change-history-and-undo)
 - [BOMs and structure](#boms-and-structure)
 - [CEM exports](#cem-exports)
@@ -93,12 +94,27 @@ design (for example through a KiCad token that includes drafts).
   **Edit** changes an entry. An entry can be linked to a CEM (contract manufacturer), making
   its stock code that CEM's part number, with placement corrections for that CEM (see
   [CEM exports](exports.md)).
-- **Datasheets and attachments** — upload files up to 20 MB and download them again. Each file
+- **Datasheets and attachments** — upload files up to 20 MB. Clicking a PDF, PNG or JPEG
+  opens it in a new browser tab (the browser's viewer has its own download and print
+  buttons); **↓** next to it downloads it. Other files download when clicked. Each file
   has a type (Datasheet, Schematic, Gerbers, Position file, Assembly drawing or Other); CEM
   exports read the position file and Gerbers. Files can be added and deleted only while a part
   is a draft; they are locked on release like the specification. **✕** deletes a file; the
   file is kept on disk, and an Administrator can restore it from **Deleted files** while the
   part is still a draft.
+
+## Preview images
+
+A part can have preview images, for example 3D renders of the top and bottom of a board. They
+appear beside the part's notes: the **main image** large, the others small below it. Click
+one to view it full size; ← and → (or the arrow keys) step through them, and **Open full
+size** opens the image on its own. **+ Add image** adds PNG, JPEG or WebP images (up to 10 MB
+each, several at once); **Make main** chooses the image shown first, and **Delete** removes
+one. The first image added becomes the main one.
+
+Images do not change what is built, so unlike files they can be changed after a part is
+released (by Editors and Administrators; Drafters on drafts they may work on). Changes are
+recorded in the change history. A new revision starts with copies of the images.
 
 ## Change history and undo
 

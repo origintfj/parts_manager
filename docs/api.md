@@ -83,7 +83,8 @@ Every part in a response tells you what *you* may do with it:
 - `can_change` — you may edit its design (specification, BOM, CAD mappings) now. False for
   released parts, for everyone except super administrators.
 - `allowed` — the full answer: `{"edit", "cad_details", "suppliers", "stock", "attach",
-  "delete_attachments", "restore_attachments", "lifecycle", "share", "delete", "revise"}`,
+  "delete_attachments", "restore_attachments", "images", "lifecycle", "share", "delete",
+  "revise"}`,
   each `true` or `false`. `share` is changing `agent_edit`; `revise` is creating a new
   revision or duplicate; `cad_details` is changing the value, datasheet, simulation,
   preferred and enabled settings of existing CAD mappings (also after release, for staff).
@@ -173,6 +174,7 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 - `stock` — `[{"location", "quantity"}]`
 - `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url", "cem_id", "cem", "preferred", "rot_offset", "x_offset", "y_offset", "notes"}]`. `cem_id`/`cem` name the CEM whose part number the entry is (or null). The offsets are placement corrections for that CEM (see [CEM exports](exports.md)).
 - `attachments` — `[{"id", "name", "kind", "download_url"}]`. `kind` is `""` (other), `datasheet`, `schematic`, `gerbers`, `position` or `drawing`.
+- `images` — preview images, main image first: `[{"id", "name", "main", "url"}]`
 - `cems` — the CEMs that can build this assembly `[{"id", "name", "active"}]`
 - `bom` — `null`, or `{"id", "lines": [{"line_id", "part_id", "ipn", "description", "lifecycle", "quantity", "refs"}]}`
 - `cad_mappings` — KiCad mappings `[{"id", "label", "symbol", "footprint", "value", "datasheet", "reference", "is_default", "enabled", "exclude_from_sim"}]`
@@ -187,7 +189,9 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 ### Other reads
 
 - `GET /attachment/{id}` — download an attachment (raw bytes). Deleted files return 404
-  except to administrators.
+  except to administrators. `GET /attachment/{id}/view` shows a PDF, PNG or JPEG in the
+  browser instead (judged by the file's content); other files are downloaded as usual.
+- `GET /image/{id}` — a preview image.
 - `GET /api/history?ipn={part number}&limit=100&offset=0` — the change log, newest first.
   Without `ipn` it lists changes to all parts. With `ipn` it includes a deleted draft's history.
   Each entry: `{"id", "part_id", "ipn", "event", "details", "created", "username"}`. Events:
@@ -196,6 +200,7 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
   `supplier_removed`, `bom_created`, `bom_assigned`, `bom_cleared`, `bom_line_added`,
   `bom_line_changed`, `bom_line_removed`, `cad_added`, `cad_changed`, `cad_removed`,
   `attachment_added`, `attachment_deleted`, `attachment_restored`, `attachment_kind`,
+  `image_added`, `image_deleted`, `image_main`,
   `supplier_changed`, `cem_linked`, `cem_unlinked`, `exported` (`details`: `cem`, script
   `version`, and `files` with each `path`, `size` and `sha256`). Stock adjustments are in
   `recent_movements`, not here.
@@ -298,6 +303,26 @@ a new revision, which starts with copies of the current files).
 | `delete_attachment`  | `id` of the attachment | Removes it from the part. The file is kept so an administrator can restore it. |
 | `restore_attachment` | `id` of the attachment | Administrators only. |
 | `attachment_kind`    | `id`, `kind` | Sets the file's type, for example `position` for the position file that CEM exports read. Draft parts only, like the files. |
+
+## Preview images: `POST /api/image`
+
+Add a preview image (PNG, JPEG or WebP, up to 10 MB), such as a 3D render of a board, by
+sending its raw bytes:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $PARTS_TOKEN" --data-binary @top.png \
+  "$PARTS_URL/api/image?part_id=PCA-000000-00&name=top.png"
+```
+
+Returns the image `id` and the updated `part`. Images do not change what is built, so unlike
+files they can be added and removed after release (permission `images`: editors and
+administrators on any part, drafters on drafts they may work on). The first image becomes
+the part's main image. New revisions start with copies of the images.
+
+| Action         | Fields | Notes |
+| -------------- | ------ | ----- |
+| `image_main`   | `id` of the image | Makes it the main image, shown first. |
+| `image_delete` | `id` of the image | Deletes it. If it was the main image, the oldest remaining one becomes main. |
 
 ### Undo
 

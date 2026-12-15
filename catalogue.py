@@ -3,6 +3,7 @@
 import cad
 import cems
 import history
+import images
 import permissions
 import undo
 
@@ -154,6 +155,7 @@ def detail(c, user, part_id):
             part_id,
         )
     ]
+    part['images'] = images.listing(c, part_id)
     if permissions.is_admin(user):
         part['deleted_attachments'] = deleted_attachments(c, part_id)
     bom = c.execute('SELECT id FROM boms WHERE assembly_id=?', (part_id,)).fetchone()

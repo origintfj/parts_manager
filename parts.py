@@ -9,6 +9,7 @@ import accounts
 import cad
 import cems
 import history
+import images
 import lifecycle
 import permissions
 import structure
@@ -200,7 +201,7 @@ def revision(c, d, user):
         stored = secrets.token_hex(24)
         insert(c, 'attachments', {'part_id': new_id, 'name': f['name'], 'stored': stored})
         copies.append([f['stored'], stored])
-    return {'id': new_id, 'copy_files': copies}
+    return {'id': new_id, 'copy_files': copies, 'copy_images': images.copy(c, old['id'], new_id)}
 
 
 def adjust_stock(c, d, user):
@@ -426,6 +427,9 @@ def delete_part(c, d, user):
     files = c.execute(
         'SELECT name,stored FROM attachments WHERE part_id=?', (part['id'],)
     ).fetchall()
+    image_files = [
+        r[0] for r in c.execute('SELECT stored FROM images WHERE part_id=?', (part['id'],))
+    ]
     fields = {k: part[k] for k in [*TEXT_FIELDS[1:], 'minimum', 'exclude_from_bom'] if part[k]}
     history.log(
         c, part['id'], user, 'deleted', fields=fields, attachments=[f['name'] for f in files]
@@ -435,11 +439,23 @@ def delete_part(c, d, user):
         (part['ipn'], part['prefix_id'], part['part_number'], part['revision']),
     )
     c.execute('DELETE FROM boms WHERE assembly_id=?', (part['id'],))  # Lines cascade.
-    for table in ('cad_mappings', 'offers', 'attachments', 'lifecycle_events', 'part_cems'):
+    for table in (
+        'cad_mappings',
+        'offers',
+        'attachments',
+        'images',
+        'lifecycle_events',
+        'part_cems',
+    ):
         c.execute(f'DELETE FROM {table} WHERE part_id=?', (part['id'],))
     c.execute('DELETE FROM parts WHERE id=?', (part['id'],))
     # app.py removes these files once the deletion is committed.
-    return {'ok': True, 'deleted': part['ipn'], 'files': [f['stored'] for f in files]}
+    return {
+        'ok': True,
+        'deleted': part['ipn'],
+        'files': [f['stored'] for f in files],
+        'image_files': image_files,
+    }
 
 
 FILES_LOCKED = 'Files on released parts are locked. Create a new revision to change them.'
@@ -503,6 +519,14 @@ def restore_attachment(c, d, user):
     return {'ok': True}
 
 
+def image_action(handler):
+    def run(c, d, user):
+        begin(c)
+        return handler(c, d, user)
+
+    return run
+
+
 ACTIONS = {
     'part': save_part,
     'duplicate': duplicate,
@@ -516,6 +540,8 @@ ACTIONS = {
     'delete_attachment': delete_attachment,
     'restore_attachment': restore_attachment,
     'attachment_kind': attachment_kind,
+    'image_delete': image_action(images.delete),
+    'image_main': image_action(images.make_main),
     'cem': cems.admin_action,
     'cem_script': cems.admin_action,
     'cem_link': cems.link_action,
@@ -567,6 +593,8 @@ PART_TARGETS = {
     'attachment_kind': lambda c, d: scalar(
         c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
     ),
+    'image_delete': lambda c, d: scalar(c, 'SELECT part_id FROM images WHERE id=?', d['id']),
+    'image_main': lambda c, d: scalar(c, 'SELECT part_id FROM images WHERE id=?', d['id']),
     'cem_link': lambda c, d: d['part_id'],
     'cem_unlink': lambda c, d: d['part_id'],
     'undo': lambda c, d: scalar(c, 'SELECT part_id FROM part_history WHERE id=?', d['id']),
@@ -589,6 +617,8 @@ ACTION_PERMISSIONS = {
     'delete_attachment': 'delete_attachments',
     'restore_attachment': 'restore_attachments',
     'attachment_kind': 'attach',
+    'image_delete': 'images',
+    'image_main': 'images',
     'cem_link': 'suppliers',
     'cem_unlink': 'suppliers',
 }

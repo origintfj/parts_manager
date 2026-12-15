@@ -41,6 +41,7 @@ the app.
 | `cad.py`          | CAD mappings, KiCad and personal API tokens, and the KiCad HTTP library API |
 | `catalogue.py`    | Search and full part details for the agent API (`/api/me`, `/api/parts`) |
 | `permissions.py`  | Who may do what to a part; used to enforce the rules and to report them |
+| `images.py`       | Preview images on parts: type checks, main image, copies for new revisions |
 | `history.py`      | Change log                                                              |
 | `undo.py`         | Undo one change-log entry on a draft by applying the opposite action    |
 | `cems.py`         | CEMs, their export script versions and the assemblies they build        |

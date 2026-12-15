@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Preview images** (schema 15). Parts can have PNG, JPEG or WebP images, such as 3D renders
+  of a board, shown beside the notes with a full-size viewer. One is the main image (**Make
+  main**). Images stay editable after release, are copied to new revisions, and are included
+  in snapshots. New upload route `POST /api/image`, actions `image_main` and `image_delete`,
+  and `images` on part details.
+- **PDFs open in the browser.** Clicking a PDF, PNG or JPEG file opens it in a new tab; a
+  separate **↓** button downloads it. Only files whose content really is one of those types
+  are shown in the browser (`GET /attachment/{id}/view`); everything else is still downloaded.
 - **Dark mode** (schema 14). Under **My account → Appearance**, each user chooses *Match
   system* (the default), *Light* or *Dark*; the choice is saved with the account. New action
   `theme`. All colours are now CSS variables. The file type selector on part pages no longer

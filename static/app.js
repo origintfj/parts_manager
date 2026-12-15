@@ -61,6 +61,9 @@ function describeChange(e) {
     attachment_added: 'File added: ' + d.name,
     attachment_deleted: 'File deleted: ' + d.name,
     attachment_restored: 'File restored: ' + d.name,
+    image_added: 'Image added: ' + d.name,
+    image_deleted: 'Image deleted: ' + d.name,
+    image_main: 'Main image: ' + d.name,
   }[e.event];
   return text || e.event;
 }
@@ -133,6 +136,8 @@ function check(label, name, checked) {
   return `<input type="hidden" name="${name}" value="0"><label class="check wide"><input type="checkbox" name="${name}" value="1" ${checked ? 'checked' : ''}> ${label}</label>`;
 }
 function open(title, html) {
+  $('#dialog').className = '';
+  $('#dialog').onkeydown = null;
   $('#dialog-title').textContent = title;
   $('#dialog-body').innerHTML = html;
   if (!$('#dialog').open) $('#dialog').showModal();
@@ -305,6 +310,50 @@ function baseEditPart(id) {
     };
   bindForm('#part-form', { action: 'part', ...(id ? { id } : {}) }, (r) => showPart(Number(r.id)));
 }
+// Files the browser can show itself (the server checks the content, not the name).
+const VIEWABLE = /\.(pdf|png|jpe?g)$/i;
+// Preview images: the main one large, the others small beside it. Click one to view it.
+function gallery(p, images) {
+  if (!images.length && !can(p, 'images')) return '';
+  const thumb = (im, i, cls) =>
+    `<button type="button" class="${cls}" data-view-image="${i}" title="${esc(im.name)}"><img src="${im.url}" alt="${esc(im.name)}"></button>`;
+  return `<div class="gallery">${images[0] ? thumb(images[0], 0, 'gallery-main') : ''}<div class="gallery-row">${images
+    .slice(1)
+    .map((im, i) => thumb(im, i + 1, 'gallery-thumb'))
+    .join(
+      ''
+    )}${can(p, 'images') ? `<label class="button gallery-add" title="PNG, JPEG or WebP, up to 10 MB each">+ Add image<input type="file" id="image-file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>` : ''}</div></div>`;
+}
+function viewImage(p, images, i) {
+  const im = images[i],
+    n = images.length,
+    step = (by) => viewImage(p, images, (i + n + by) % n);
+  open(
+    im.name,
+    `<div class="viewer"><img src="${im.url}" alt="${esc(im.name)}"><div class="actions">${n > 1 ? `<button type="button" data-step="-1" aria-label="Previous image">←</button><span class="muted">${i + 1} of ${n}</span><button type="button" data-step="1" aria-label="Next image">→</button>` : ''}${im.main ? '<span class="badge">Main image</span>' : can(p, 'images') ? '<button type="button" id="image-main">Make main</button>' : ''}<a class="button" href="${im.url}" target="_blank" rel="noopener">Open full size</a>${can(p, 'images') ? '<button type="button" id="image-delete" class="danger">Delete</button>' : ''}</div></div>`
+  );
+  $('#dialog').className = 'wide';
+  $('#dialog').onkeydown = (e) => {
+    if (n > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))
+      step(e.key === 'ArrowLeft' ? -1 : 1);
+  };
+  document
+    .querySelectorAll('#dialog-body [data-step]')
+    .forEach((b) => (b.onclick = () => step(Number(b.dataset.step))));
+  const act = (selector, action, done, question) => {
+    const b = $(selector);
+    if (b)
+      b.onclick = () =>
+        guard(async () => {
+          if (question && !confirm(question)) return;
+          await save({ action, id: im.id });
+          await showPart(p.id);
+          toast(done);
+        });
+  };
+  act('#image-main', 'image_main', 'Main image set');
+  act('#image-delete', 'image_delete', 'Image deleted', `Delete ${im.name} from this part?`);
+}
 async function baseShowPart(id) {
   const p = state.parts.find((x) => x.id === id),
     d = await api('/api/part?id=' + id);
@@ -312,7 +361,7 @@ async function baseShowPart(id) {
   if (!p) return;
   page(
     p.ipn,
-    `<section id="sec-overview"><div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}</section><section id="sec-stock"><h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form></section><section id="sec-suppliers"><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form></section><section id="sec-files"><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file"><a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form></section><section id="sec-stock-history"><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}</section>`,
+    `<section id="sec-overview"><div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div><div class="overview-body"><div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}</div>${gallery(p, d.images)}</div></section><section id="sec-stock"><h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form></section><section id="sec-suppliers"><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form></section><section id="sec-files"><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file">${VIEWABLE.test(a.name) ? `<a class="button" href="/attachment/${a.id}/view" target="_blank" rel="noopener" title="Open in a new tab">${esc(a.name)}</a><a class="button" href="/attachment/${a.id}" title="Download ${esc(a.name)}" aria-label="Download ${esc(a.name)}">↓</a>` : `<a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>`}${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form></section><section id="sec-stock-history"><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}</section>`,
     '#part/' + encodeURIComponent(p.ipn)
   );
   $('#page-badge').innerHTML =
@@ -402,6 +451,24 @@ async function baseShowPart(id) {
       )
     );
   document.querySelectorAll('[data-restore-file]').forEach(fileAction('restore_attachment'));
+  document
+    .querySelectorAll('[data-view-image]')
+    .forEach((b) => (b.onclick = () => viewImage(p, d.images, Number(b.dataset.viewImage))));
+  if ($('#image-file'))
+    $('#image-file').onchange = (e) =>
+      guard(async () => {
+        const files = [...e.target.files];
+        for (const f of files) {
+          if (f.size > 10 * 1024 * 1024) throw Error(f.name + ': images must be 10 MB or smaller.');
+          await api(`/api/image?part_id=${id}&name=${encodeURIComponent(f.name)}`, {
+            method: 'POST',
+            headers: { 'X-Parts-Request': '1' },
+            body: f,
+          });
+        }
+        await showPart(id);
+        toast(files.length > 1 ? files.length + ' images added' : 'Image added');
+      });
   $('#upload-form').onsubmit = (e) =>
     guard(async () => {
       e.preventDefault();
@@ -922,7 +989,7 @@ $('#nav-company').onclick = () => {
   const s = state.settings || {};
   open(
     'Company settings',
-    `<form id="company-form">${field('Company name', 'company_name', s.company_name)}<p class="muted">Leave blank to display Parts Manager. Saved with this database.</p><div class="actions"><button type="submit" class="primary">Save name</button></div></form><h3>Company logo</h3>${s.logo_file ? `<img class="logo-preview" src="/branding/logo?v=${encodeURIComponent(s.logo_file)}" alt="Current logo"><button id="remove-logo">Remove logo</button>` : ''}<form id="logo-form"><label class="field">PNG, JPEG, GIF or WebP · maximum 2 MB<input name="logo" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required></label><div class="actions"><button type="submit">Upload logo</button></div></form><h3>Backup snapshot</h3><p class="muted">Downloads a zip of everything Parts Manager stores: the database, attachments and logo, as they are now. It is safe to take while people are working. To restore, stop the container, replace the data folder with the <code>data</code> folder from the zip, and start the container again. The snapshot holds password hashes and API token records, so keep it somewhere private.</p><div class="actions"><a class="button primary" href="/snapshot.zip" download>Download snapshot ↓</a></div>`
+    `<form id="company-form">${field('Company name', 'company_name', s.company_name)}<p class="muted">Leave blank to display Parts Manager. Saved with this database.</p><div class="actions"><button type="submit" class="primary">Save name</button></div></form><h3>Company logo</h3>${s.logo_file ? `<img class="logo-preview" src="/branding/logo?v=${encodeURIComponent(s.logo_file)}" alt="Current logo"><button id="remove-logo">Remove logo</button>` : ''}<form id="logo-form"><label class="field">PNG, JPEG, GIF or WebP · maximum 2 MB<input name="logo" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required></label><div class="actions"><button type="submit">Upload logo</button></div></form><h3>Backup snapshot</h3><p class="muted">Downloads a zip of everything Parts Manager stores: the database, attachments, images and logo, as they are now. It is safe to take while people are working. To restore, stop the container, replace the data folder with the <code>data</code> folder from the zip, and start the container again. The snapshot holds password hashes and API token records, so keep it somewhere private.</p><div class="actions"><a class="button primary" href="/snapshot.zip" download>Download snapshot ↓</a></div>`
   );
   bindForm('#company-form', { action: 'settings' }, () => toast('Company name saved'));
   if ($('#remove-logo'))
