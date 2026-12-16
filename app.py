@@ -33,7 +33,7 @@ import schema
 import sessions
 import structure
 import undo
-from parts import FILES_LOCKED, affected_part, mutate
+from parts import FILES_LOCKED, SELF_SERVICE, affected_part, mutate
 
 DATA = Path(os.environ.get('DATA_DIR', './data'))
 STATIC = Path(__file__).parent / 'static'
@@ -66,8 +66,6 @@ PARTS_WITH_QUANTITY = (
     'SELECT p.*, COALESCE((SELECT SUM(quantity) FROM stock WHERE part_id=p.id),0) AS quantity '
     'FROM parts p'
 )
-# Actions a read-only account may still perform on its own account and tokens.
-VIEWER_ACTIONS = ('password', 'theme', 'token_create', 'token_revoke')
 # Account actions that need a signed-in browser session, not an API token.
 SESSION_ONLY_ACTIONS = ('password', 'token_create', 'token_revoke')
 
@@ -139,14 +137,8 @@ def write_snapshot(out):
 
 
 def viewable(data):
-    """The type to show a file as in the browser, or None to download it."""
-    if data.startswith(b'%PDF-'):
-        return 'application/pdf'
-    if data.startswith(b'\x89PNG\r\n\x1a\n'):
-        return 'image/png'
-    if data.startswith(b'\xff\xd8\xff'):
-        return 'image/jpeg'
-    return None
+    """The type to show a file as in the browser (a PDF or an image), or None to download it."""
+    return 'application/pdf' if data.startswith(b'%PDF-') else images.kind(data)
 
 
 def csv_safe(value):
@@ -175,12 +167,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- responses ---------------------------------------------------------
 
-    def send(self, status, body, mime='application/json', extra=None):
-        if not isinstance(body, bytes):
-            body = body.encode()
+    def send_head(self, status, mime, length, extra=None):
         self.send_response(status)
         self.send_header('Content-Type', mime)
-        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Content-Length', str(length))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
@@ -188,6 +178,11 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
+
+    def send(self, status, body, mime='application/json', extra=None):
+        if not isinstance(body, bytes):
+            body = body.encode()
+        self.send_head(status, mime, len(body), extra)
         self.wfile.write(body)
 
     def send_json(self, data, status=200, extra=None):
@@ -324,7 +319,6 @@ class Handler(BaseHTTPRequestHandler):
                 'parts': parts,
                 'boms': rows(c, 'SELECT * FROM boms ORDER BY name COLLATE NOCASE'),
                 'cems': cems.listing(c),
-                'attachment_kinds': cems.ATTACHMENT_KINDS,
             }
         )
 
@@ -360,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_attachment(self, c, qs, path):
         """Download a file: /attachment/<id>. /attachment/<id>/view shows it in the browser
-        instead if it is a PDF, PNG or JPEG, judged by its content so that nothing uploaded
+        instead if it is a PDF or an image, judged by its content so that nothing uploaded
         can run as part of the app; anything else is downloaded as usual."""
         parts = path.split('/')[2:]
         if len(parts) not in (1, 2) or parts[1:] not in ([], ['view']):
@@ -417,13 +411,8 @@ class Handler(BaseHTTPRequestHandler):
             size = f.tell()
             f.seek(0)
             self.log_message('Snapshot %s downloaded by %s', name, self.user['username'])
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/zip')
-            self.send_header('Content-Length', str(size))
-            self.send_header('Content-Disposition', f'attachment; filename="{name}"')
-            self.send_header('Cache-Control', 'no-store')
-            self.send_header('X-Content-Type-Options', 'nosniff')
-            self.end_headers()
+            disposition = {'Content-Disposition': f'attachment; filename="{name}"'}
+            self.send_head(200, 'application/zip', size, disposition)
             shutil.copyfileobj(f, self.wfile)
 
     GET_ROUTES = {
@@ -570,11 +559,9 @@ class Handler(BaseHTTPRequestHandler):
         if not permissions.is_admin(self.user):
             raise PermissionError('Administrator access required.')
         mime = structure.logo_mime(body)
-        folder = DATA / 'branding'
-        folder.mkdir(exist_ok=True)
-        self.stored = folder / secrets.token_hex(24)
-        self.stored.write_bytes(body)
-        for key, value in [('logo_file', self.stored.name), ('logo_mime', mime)]:
+        (DATA / 'branding').mkdir(exist_ok=True)
+        stored = self.store('branding', body)
+        for key, value in [('logo_file', stored), ('logo_mime', mime)]:
             c.execute(
                 'INSERT INTO settings(key,value) VALUES (?,?) '
                 'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -582,29 +569,36 @@ class Handler(BaseHTTPRequestHandler):
             )
         return {'ok': True}
 
-    def post_upload(self, c, body, qs):
+    def upload_target(self, c, qs):
+        """The part and file name of an upload (`part_id` and `name` in the query)."""
         self.require_writer()
         part = catalogue.find(c, qs['part_id'][0])
         name = qs['name'][0].replace('\\', '/').split('/')[-1]
         if not name or len(name) > 255:
             raise ValueError('Invalid filename.')
+        return part, name
+
+    def store(self, folder, body):
+        """Write an uploaded file; it is removed again if the request fails."""
+        self.stored = DATA / folder / secrets.token_hex(24)
+        self.stored.write_bytes(body)
+        return self.stored.name
+
+    def post_upload(self, c, body, qs):
+        part, name = self.upload_target(c, qs)
         if len(body) > MAX_UPLOAD:
             raise ValueError('Files must be 50 MB or smaller.')
-        if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
-            raise ValueError('Part not found.')
-        permissions.require(c, self.user, part, 'attach')
-        if not permissions.unlocked(
-            self.user, c.execute('SELECT lifecycle FROM parts WHERE id=?', (part,)).fetchone()
-        ):
-            raise ValueError(FILES_LOCKED)
-        self.stored = DATA / 'attachments' / secrets.token_hex(24)
-        self.stored.write_bytes(body)
         kind = qs.get('kind', [''])[0]
         if kind not in cems.ATTACHMENT_KINDS:
             raise ValueError('Unknown file type.')
+        permissions.require(c, self.user, part, 'attach')
+        row = c.execute('SELECT lifecycle FROM parts WHERE id=?', (part,)).fetchone()
+        if not permissions.unlocked(self.user, row):
+            raise ValueError(FILES_LOCKED)
+        stored = self.store('attachments', body)
         attachment_id = c.execute(
             'INSERT INTO attachments(part_id,name,stored,kind) VALUES (?,?,?,?)',
-            (part, name, self.stored.name, kind),
+            (part, name, stored, kind),
         ).lastrowid
         details = {'kind': kind} if kind else {}
         history.log(
@@ -620,24 +614,16 @@ class Handler(BaseHTTPRequestHandler):
         return {'ok': True, 'id': attachment_id, 'part': catalogue.detail(c, self.user, part)}
 
     def post_image(self, c, body, qs):
-        self.require_writer()
-        part = catalogue.find(c, qs['part_id'][0])
-        name = qs['name'][0].replace('\\', '/').split('/')[-1]
-        if not name or len(name) > 255:
-            raise ValueError('Invalid filename.')
+        part, name = self.upload_target(c, qs)
         images.mime(body)
-        if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
-            raise ValueError('Part not found.')
         permissions.require(c, self.user, part, 'images')
-        self.stored = DATA / 'images' / secrets.token_hex(24)
-        self.stored.write_bytes(body)
-        image_id = images.add(c, self.user, part, name, body, self.stored.name)
+        image_id = images.add(c, self.user, part, name, body, self.store('images', body))
         return {'ok': True, 'id': image_id, 'part': catalogue.detail(c, self.user, part)}
 
     def post_action(self, c, body, qs):
         d = self.json_body(body)
         self.action = d.get('action')
-        if self.user['role'] == 'viewer' and self.action not in VIEWER_ACTIONS:
+        if self.user['role'] == 'viewer' and self.action not in SELF_SERVICE:
             raise PermissionError('Read-only account.')
         if self.via_token() and self.action in SESSION_ONLY_ACTIONS:
             raise PermissionError(
@@ -645,12 +631,10 @@ class Handler(BaseHTTPRequestHandler):
             )
         before = affected_part(c, d)
         result = mutate(c, d, self.user)
+        self.unused_files = result.pop('remove_files', [])
+        self.unused_images = result.pop('remove_images', [])
         if self.action == 'delete_part':
-            self.unused_files = result.pop('files')
-            self.unused_images = result.pop('image_files')
-            return result
-        if self.action == 'image_delete':
-            self.unused_images = result.pop('files')
+            return result  # The part is gone.
         for source, copy in result.pop('copy_files', []):
             self.copy_file(c, source, copy)
         for source, copy in result.pop('copy_images', []):

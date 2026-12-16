@@ -7,6 +7,7 @@
   drawing* is now *Drawing*, for mechanical drawings too. Attachment types are now checked by
   the app instead of the schema, so later types need no database upgrade. Uploads can be up
   to 50 MB (was 20 MB).
+- WebP attachments open in the browser like PDFs, PNGs and JPEGs.
 - **Change history shows a diff.** Removed text is struck through in red and added text is
   green; long text such as notes marks only the changed words. Yes/no settings show as Yes or
   No, and file types by name.

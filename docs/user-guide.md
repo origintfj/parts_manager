@@ -96,7 +96,7 @@ design (for example through a KiCad token that includes drafts).
   **Edit** changes an entry. An entry can be linked to a CEM (contract manufacturer), making
   its stock code that CEM's part number, with placement corrections for that CEM (see
   [CEM exports](exports.md)).
-- **Datasheets and attachments** — upload files up to 50 MB. Clicking a PDF, PNG or JPEG
+- **Datasheets and attachments** — upload files up to 50 MB. Clicking a PDF or image
   opens it in a new browser tab (the browser's viewer has its own download and print
   buttons); **↓** next to it downloads it. Other files download when clicked. Each file
   has a type (Datasheet, Schematic, Gerbers, Position file, Drawing, 3D model such as STEP,

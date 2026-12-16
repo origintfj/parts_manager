@@ -12,17 +12,25 @@ import history
 MAX_IMAGE = 10 * 1024 * 1024
 
 
-def mime(data):
-    """The image type from the file's content (not its name), or ValueError."""
-    if len(data) > MAX_IMAGE:
-        raise ValueError('Images must be 10 MB or smaller.')
+def kind(data):
+    """The image type from the file's content (not its name), or None."""
     if data.startswith(b'\x89PNG\r\n\x1a\n'):
         return 'image/png'
     if data.startswith(b'\xff\xd8\xff'):
         return 'image/jpeg'
     if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
         return 'image/webp'
-    raise ValueError('Choose a PNG, JPEG or WebP image.')
+    return None
+
+
+def mime(data):
+    """The type of an uploaded image, or ValueError."""
+    if len(data) > MAX_IMAGE:
+        raise ValueError('Images must be 10 MB or smaller.')
+    found = kind(data)
+    if not found:
+        raise ValueError('Choose a PNG, JPEG or WebP image.')
+    return found
 
 
 def listing(c, part_id):
@@ -65,7 +73,7 @@ def delete(c, d, user):
         )
     history.log(c, row['part_id'], user, 'image_deleted', id=row['id'], name=row['name'])
     # app.py removes the stored file once the deletion is committed.
-    return {'ok': True, 'files': [row['stored']]}
+    return {'ok': True, 'remove_images': [row['stored']]}
 
 
 def make_main(c, d, user):

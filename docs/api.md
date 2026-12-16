@@ -190,7 +190,7 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 ### Other reads
 
 - `GET /attachment/{id}` — download an attachment (raw bytes). Deleted files return 404
-  except to administrators. `GET /attachment/{id}/view` shows a PDF, PNG or JPEG in the
+  except to administrators. `GET /attachment/{id}/view` shows a PDF, PNG, JPEG or WebP in the
   browser instead (judged by the file's content); other files are downloaded as usual.
 - `GET /image/{id}` — a preview image.
 - `GET /api/history?ipn={part number}&limit=100&offset=0` — the change log, newest first.

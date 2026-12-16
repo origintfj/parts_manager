@@ -172,9 +172,7 @@ def duplicate(c, d, user):
 
 def revision(c, d, user):
     begin(c)
-    old = c.execute('SELECT * FROM parts WHERE id=?', (integer(d['id'], 1),)).fetchone()
-    if not old:
-        raise ValueError('Part not found.')
+    old = lifecycle.part(c, integer(d['id'], 1))
     prefix = c.execute(
         'SELECT * FROM part_prefixes WHERE id=? AND active=1', (old['prefix_id'],)
     ).fetchone()
@@ -362,29 +360,26 @@ def remove_offer(c, d, user):
 
 def save_line(c, d, user):
     begin(c)
-    parent = lifecycle.owner(c, d['bom_id'], user)
+    bom_id = integer(d['bom_id'], 1)
+    parent = lifecycle.owner(c, bom_id, user)
     child = lifecycle.part(c, d['part_id'])
-    existing = c.execute(
-        'SELECT 1 FROM lines WHERE bom_id=? AND part_id=?', (d['bom_id'], child['id'])
+    old = c.execute(
+        'SELECT quantity,refs FROM lines WHERE bom_id=? AND part_id=?', (bom_id, child['id'])
     ).fetchone()
-    if child['lifecycle'] == 'obsolete' and not existing:
+    if child['lifecycle'] == 'obsolete' and not old:
         raise ValueError('Obsolete parts cannot be added to new BOM lines.')
     if lifecycle.cycle(c, parent['id'], child['id']):
         raise ValueError('Circular assembly BOMs are not allowed.')
     line = {'quantity': integer(d['quantity'], 1), 'refs': clean(d, 'refs')}
-    old = c.execute(
-        'SELECT quantity,refs FROM lines WHERE bom_id=? AND part_id=?',
-        (integer(d['bom_id'], 1), child['id']),
-    ).fetchone()
     c.execute(
         'INSERT INTO lines(bom_id,part_id,quantity,refs) VALUES (?,?,?,?) '
         'ON CONFLICT(bom_id,part_id) DO UPDATE SET quantity=excluded.quantity,refs=excluded.refs',
-        (integer(d['bom_id'], 1), child['id'], line['quantity'], line['refs']),
+        (bom_id, child['id'], line['quantity'], line['refs']),
     )
+    changed = old and history.changes(old, line, line)
     if not old:
         history.log(c, parent['id'], user, 'bom_line_added', part=child['ipn'], **line)
-    elif history.changes(old, line, line):
-        changed = history.changes(old, line, line)
+    elif changed:
         history.log(c, parent['id'], user, 'bom_line_changed', part=child['ipn'], changes=changed)
     return {'ok': True}
 
@@ -466,8 +461,8 @@ def delete_part(c, d, user):
     return {
         'ok': True,
         'deleted': part['ipn'],
-        'files': [f['stored'] for f in files],
-        'image_files': image_files,
+        'remove_files': [f['stored'] for f in files],
+        'remove_images': image_files,
     }
 
 
@@ -532,7 +527,9 @@ def restore_attachment(c, d, user):
     return {'ok': True}
 
 
-def image_action(handler):
+def in_transaction(handler):
+    """Run an action from a module that cannot import this one inside a write transaction."""
+
     def run(c, d, user):
         begin(c)
         return handler(c, d, user)
@@ -554,8 +551,8 @@ ACTIONS = {
     'delete_attachment': delete_attachment,
     'restore_attachment': restore_attachment,
     'attachment_kind': attachment_kind,
-    'image_delete': image_action(images.delete),
-    'image_main': image_action(images.make_main),
+    'image_delete': in_transaction(images.delete),
+    'image_main': in_transaction(images.make_main),
     'cem': cems.admin_action,
     'cem_script': cems.admin_action,
     'cem_link': cems.link_action,
@@ -581,65 +578,64 @@ def scalar(c, sql, arg):
     return row[0] if row else None
 
 
-# For each action on an existing part: how to find that part from the request.
-PART_TARGETS = {
-    'part': lambda c, d: d['id'],
-    'notes': lambda c, d: d['id'],
-    'duplicate': lambda c, d: d['source_id'],
-    'revision': lambda c, d: d['id'],
-    'stock': lambda c, d: d['part_id'],
-    'offer': lambda c, d: d['part_id'],
-    'remove_offer': lambda c, d: scalar(c, 'SELECT part_id FROM offers WHERE id=?', d['id']),
-    'assembly_bom': lambda c, d: d['id'],
-    'line': lambda c, d: scalar(c, 'SELECT assembly_id FROM boms WHERE id=?', d['bom_id']),
-    'remove_line': lambda c, d: scalar(
-        c, 'SELECT b.assembly_id FROM lines l JOIN boms b ON b.id=l.bom_id WHERE l.id=?', d['id']
+def by_id(c, d):
+    return d['id']
+
+
+def by_part_id(c, d):
+    return d['part_id']
+
+
+def of_attachment(c, d):
+    return scalar(c, 'SELECT part_id FROM attachments WHERE id=?', d['id'])
+
+
+def of_image(c, d):
+    return scalar(c, 'SELECT part_id FROM images WHERE id=?', d['id'])
+
+
+# For each action on an existing part: the permission it needs (see permissions.allowed;
+# None when the handler checks it) and how to find that part from the request.
+PART_ACTIONS = {
+    'part': ('edit', by_id),
+    'notes': ('notes', by_id),
+    'duplicate': ('revise', lambda c, d: d['source_id']),
+    'revision': ('revise', by_id),
+    'stock': ('stock', by_part_id),
+    'offer': ('suppliers', by_part_id),
+    'remove_offer': (
+        'suppliers',
+        lambda c, d: scalar(c, 'SELECT part_id FROM offers WHERE id=?', d['id']),
     ),
-    'cad_save': lambda c, d: d['part_id'],
-    'cad_remove': lambda c, d: d['part_id'],
-    'lifecycle': lambda c, d: d['id'],
-    'delete_part': lambda c, d: d['id'],
-    'delete_attachment': lambda c, d: scalar(
-        c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
+    'assembly_bom': ('edit', by_id),
+    'line': (
+        'edit',
+        lambda c, d: scalar(c, 'SELECT assembly_id FROM boms WHERE id=?', d['bom_id']),
     ),
-    'restore_attachment': lambda c, d: scalar(
-        c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
+    'remove_line': (
+        'edit',
+        lambda c, d: scalar(
+            c,
+            'SELECT b.assembly_id FROM lines l JOIN boms b ON b.id=l.bom_id WHERE l.id=?',
+            d['id'],
+        ),
     ),
-    'attachment_kind': lambda c, d: scalar(
-        c, 'SELECT part_id FROM attachments WHERE id=?', d['id']
-    ),
-    'image_delete': lambda c, d: scalar(c, 'SELECT part_id FROM images WHERE id=?', d['id']),
-    'image_main': lambda c, d: scalar(c, 'SELECT part_id FROM images WHERE id=?', d['id']),
-    'cem_link': lambda c, d: d['part_id'],
-    'cem_unlink': lambda c, d: d['part_id'],
-    'undo': lambda c, d: scalar(c, 'SELECT part_id FROM part_history WHERE id=?', d['id']),
+    'cad_save': ('edit', by_part_id),
+    'cad_remove': ('edit', by_part_id),
+    'lifecycle': ('lifecycle', by_id),
+    'delete_part': ('delete', by_id),
+    'delete_attachment': ('delete_attachments', of_attachment),
+    'restore_attachment': ('restore_attachments', of_attachment),
+    'attachment_kind': ('attach', of_attachment),
+    'image_delete': ('images', of_image),
+    'image_main': ('images', of_image),
+    'cem_link': ('suppliers', by_part_id),
+    'cem_unlink': ('suppliers', by_part_id),
+    # The opposite action is checked when undo applies it.
+    'undo': (None, lambda c, d: scalar(c, 'SELECT part_id FROM part_history WHERE id=?', d['id'])),
 }
-# The permission (see permissions.allowed) each action needs on the part it targets.
-ACTION_PERMISSIONS = {
-    'part': 'edit',
-    'notes': 'notes',
-    'duplicate': 'revise',
-    'revision': 'revise',
-    'stock': 'stock',
-    'offer': 'suppliers',
-    'remove_offer': 'suppliers',
-    'assembly_bom': 'edit',
-    'line': 'edit',
-    'remove_line': 'edit',
-    'cad_save': 'edit',
-    'cad_remove': 'edit',
-    'lifecycle': 'lifecycle',
-    'delete_part': 'delete',
-    'delete_attachment': 'delete_attachments',
-    'restore_attachment': 'restore_attachments',
-    'attachment_kind': 'attach',
-    'image_delete': 'images',
-    'image_main': 'images',
-    'cem_link': 'suppliers',
-    'cem_unlink': 'suppliers',
-}
-# Actions about the drafter's own account, allowed as for every role.
-DRAFTER_SELF_SERVICE = ('password', 'theme', 'token_create', 'token_revoke')
+# Actions on your own account, open to every role (but see app.SESSION_ONLY_ACTIONS).
+SELF_SERVICE = ('password', 'theme', 'token_create', 'token_revoke')
 # Actions whose handler checks its own permission (administrators only).
 ADMIN_ACTIONS = ('cem', 'cem_script')
 
@@ -657,8 +653,7 @@ def affected_part(c, d, result=None):
     if result and action in CREATING_ACTIONS and isinstance(result.get('id'), int):
         return result['id']
     try:
-        target = PART_TARGETS.get(action)
-        return int(target(c, d)) if target else None
+        return int(PART_ACTIONS[action][1](c, d)) if action in PART_ACTIONS else None
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -667,12 +662,11 @@ def check_permission(c, d, user):
     action = d['action']
     if action == 'part' and not d.get('id'):
         return  # Creating a part; viewers are refused before this.
-    if action == 'undo':
-        return  # The opposite action is checked when undo applies it.
-    permission = ACTION_PERMISSIONS.get(action)
-    if permission:
-        permissions.require(c, user, PART_TARGETS[action](c, d), permission)
-    elif user['role'] == 'drafter' and action not in (*DRAFTER_SELF_SERVICE, *ADMIN_ACTIONS):
+    if action in PART_ACTIONS:
+        permission, target = PART_ACTIONS[action]
+        if permission:
+            permissions.require(c, user, target(c, d), permission)
+    elif user['role'] == 'drafter' and action not in (*SELF_SERVICE, *ADMIN_ACTIONS):
         raise PermissionError('Drafters cannot do this. Ask an editor or administrator.')
 
 

@@ -135,12 +135,19 @@ async function api(url, options = {}) {
   if (!r.ok) throw Error(d.error || 'Request failed');
   return d;
 }
-const save = (d) =>
-  api('/api/action', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Parts-Request': '1' },
-    body: JSON.stringify(d),
-  });
+// POST to the app: files as their raw bytes, anything else as JSON. The custom header
+// is the app's protection against cross-site requests (see app.py).
+const post = (url, body) =>
+  body instanceof Blob
+    ? api(url, { method: 'POST', headers: { 'X-Parts-Request': '1' }, body })
+    : api(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Parts-Request': '1' },
+        body: JSON.stringify(body),
+      });
+const save = (d) => post('/api/action', d);
+// A stored UTC timestamp as "2026-12-16 18:37:43".
+const when = (t) => t.replace('T', ' ').replace('Z', '');
 function table(headers, body) {
   return `<div class="table-wrap"><table><thead><tr>${headers.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
@@ -360,7 +367,7 @@ function baseEditPart(id) {
   bindForm('#part-form', { action: 'part', ...(id ? { id } : {}) }, (r) => showPart(Number(r.id)));
 }
 // Files the browser can show itself (the server checks the content, not the name).
-const VIEWABLE = /\.(pdf|png|jpe?g)$/i;
+const VIEWABLE = /\.(pdf|png|jpe?g|webp)$/i;
 // Preview images: the main one large, the others small beside it. Click one to view it.
 function gallery(p, images) {
   if (!images.length && !can(p, 'images')) return '';
@@ -410,7 +417,7 @@ async function baseShowPart(id) {
   if (!p) return;
   page(
     p.ipn,
-    `<section id="sec-overview"><div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div><div class="overview-body"><div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}</div>${gallery(p, d.images)}</div></section><section id="sec-stock"><h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form></section><section id="sec-suppliers"><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form></section><section id="sec-files"><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file">${VIEWABLE.test(a.name) ? `<a class="button" href="/attachment/${a.id}/view" target="_blank" rel="noopener" title="Open in a new tab">${esc(a.name)}</a><a class="button" href="/attachment/${a.id}" title="Download ${esc(a.name)}" aria-label="Download ${esc(a.name)}">↓</a>` : `<a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>`}${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 50 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form></section><section id="sec-stock-history"><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}</section>`,
+    `<section id="sec-overview"><div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div><div class="overview-body"><div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}</div>${gallery(p, d.images)}</div></section><section id="sec-stock"><h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form></section><section id="sec-suppliers"><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form></section><section id="sec-files"><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file">${VIEWABLE.test(a.name) ? `<a class="button" href="/attachment/${a.id}/view" target="_blank" rel="noopener" title="Open in a new tab">${esc(a.name)}</a><a class="button" href="/attachment/${a.id}" title="Download ${esc(a.name)}" aria-label="Download ${esc(a.name)}">↓</a>` : `<a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>`}${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(when(a.deleted))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 50 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form></section><section id="sec-stock-history"><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(when(m.created))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}</section>`,
     '#part/' + encodeURIComponent(p.ipn)
   );
   $('#page-badge').innerHTML =
@@ -509,11 +516,7 @@ async function baseShowPart(id) {
         const files = [...e.target.files];
         for (const f of files) {
           if (f.size > 10 * 1024 * 1024) throw Error(f.name + ': images must be 10 MB or smaller.');
-          await api(`/api/image?part_id=${id}&name=${encodeURIComponent(f.name)}`, {
-            method: 'POST',
-            headers: { 'X-Parts-Request': '1' },
-            body: f,
-          });
+          await post(`/api/image?part_id=${id}&name=${encodeURIComponent(f.name)}`, f);
         }
         await showPart(id);
         toast(files.length > 1 ? files.length + ' images added' : 'Image added');
@@ -528,11 +531,7 @@ async function baseShowPart(id) {
       b.disabled = true;
       try {
         const kind = encodeURIComponent(e.target.kind.value);
-        await api(`/api/upload?part_id=${id}&kind=${kind}&name=${encodeURIComponent(f.name)}`, {
-          method: 'POST',
-          headers: { 'X-Parts-Request': '1' },
-          body: f,
-        });
+        await post(`/api/upload?part_id=${id}&kind=${kind}&name=${encodeURIComponent(f.name)}`, f);
         await showPart(id);
         toast('File uploaded');
       } finally {
@@ -1077,7 +1076,7 @@ $('#nav-company').onclick = () => {
       e.preventDefault();
       const file = e.target.logo.files[0];
       if (!file || file.size > 2 * 1024 * 1024) throw Error('Choose an image up to 2 MB.');
-      await api('/api/logo', { method: 'POST', headers: { 'X-Parts-Request': '1' }, body: file });
+      await post('/api/logo', file);
       await refresh();
       $('#nav-company').click();
       toast('Logo saved');
@@ -1095,11 +1094,7 @@ function emptyPasswordControl() {
 }
 
 async function endSession() {
-  await api('/api/logout', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Parts-Request': '1' },
-    body: '{}',
-  });
+  await post('/api/logout', {});
   location.replace('/login');
 }
 $('#logout').onclick = () => guard(endSession);
@@ -1145,11 +1140,7 @@ function importCSV(kind, partId) {
         csv,
         ...(kind === 'bom' ? { part_id: partId, mode: form.mode.value } : {}),
       };
-      const result = await api('/api/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Parts-Request': '1' },
-        body: JSON.stringify(request),
-      });
+      const result = await post('/api/import', request);
       pending = { ...request, preview_digest: result.preview_digest, confirm: true };
       target.innerHTML =
         result.errors.map((x) => `<p class="error">Row ${x.row}: ${esc(x.error)}</p>`).join('') +
@@ -1179,11 +1170,7 @@ function importCSV(kind, partId) {
             const button = $('#confirm-import');
             button.disabled = true;
             try {
-              const saved = await api('/api/import', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Parts-Request': '1' },
-                body: JSON.stringify(pending),
-              });
+              const saved = await post('/api/import', pending);
               pending = null;
               await refresh();
               if (kind === 'bom') await showBom(saved.bom_id);
@@ -1267,7 +1254,7 @@ async function showPart(id) {
           history
             .map(
               (e) =>
-                `<tr><td>${esc(e.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(e.username) || '—'}</td><td>${e.details.undo_of ? '<span class="muted">Undo:</span> ' : ''}${describeChange(e)}${e.undone_by ? `<div class="muted">Undone by ${esc(e.undone_by)}</div>` : ''}</td><td>${e.can_undo ? `<button data-undo="${e.id}">Undo</button>` : ''}</td></tr>`
+                `<tr><td>${esc(when(e.created))}</td><td>${esc(e.username) || '—'}</td><td>${e.details.undo_of ? '<span class="muted">Undo:</span> ' : ''}${describeChange(e)}${e.undone_by ? `<div class="muted">Undone by ${esc(e.undone_by)}</div>` : ''}</td><td>${e.can_undo ? `<button data-undo="${e.id}">Undo</button>` : ''}</td></tr>`
             )
             .join('')
         )
@@ -1631,7 +1618,7 @@ async function editCem(id) {
       c.active
     )}${area('Notes', 'notes', c.notes)}</div><div class="actions"><button type="submit" class="primary">Save CEM</button></div></form>` +
       (id
-        ? `<h3>Export script</h3><p class="muted">A Starlark script (a small, Python-like language that can only compute: it cannot read files or reach the network) defining <code>export(data)</code>. See docs/exports.md. Saving keeps every earlier version.</p><textarea id="cem-source" class="code-editor" spellcheck="false">${esc(c.source)}</textarea><div class="inline"><label class="field">Load from a file<input type="file" id="cem-file" accept=".star,.py,.txt"></label></div><div class="inline"><label class="field">Test on an assembly<select id="cem-test-part">${assemblies.map((p) => `<option value="${esc(p.ipn)}">${esc(p.ipn)} — ${esc(p.description)}</option>`).join('')}</select></label><button type="button" id="cem-test">Test script</button><button type="button" class="primary" id="cem-save-script">Save as version ${(c.versions[0]?.version || 0) + 1}</button></div><div id="cem-test-result"></div><h3>Versions</h3>${c.versions.length ? table(['Version', 'Saved (UTC)', 'By'], c.versions.map((v) => `<tr><td>${v.version}</td><td>${esc(v.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(v.username) || '—'}</td></tr>`).join('')) : '<p class="muted">No script saved yet.</p>'}`
+        ? `<h3>Export script</h3><p class="muted">A Starlark script (a small, Python-like language that can only compute: it cannot read files or reach the network) defining <code>export(data)</code>. See docs/exports.md. Saving keeps every earlier version.</p><textarea id="cem-source" class="code-editor" spellcheck="false">${esc(c.source)}</textarea><div class="inline"><label class="field">Load from a file<input type="file" id="cem-file" accept=".star,.py,.txt"></label></div><div class="inline"><label class="field">Test on an assembly<select id="cem-test-part">${assemblies.map((p) => `<option value="${esc(p.ipn)}">${esc(p.ipn)} — ${esc(p.description)}</option>`).join('')}</select></label><button type="button" id="cem-test">Test script</button><button type="button" class="primary" id="cem-save-script">Save as version ${(c.versions[0]?.version || 0) + 1}</button></div><div id="cem-test-result"></div><h3>Versions</h3>${c.versions.length ? table(['Version', 'Saved (UTC)', 'By'], c.versions.map((v) => `<tr><td>${v.version}</td><td>${esc(when(v.created))}</td><td>${esc(v.username) || '—'}</td></tr>`).join('')) : '<p class="muted">No script saved yet.</p>'}`
         : '')
   );
   bindForm('#cem-form', { action: 'cem', ...(id ? { id } : {}) }, (r) => editCem(r.id));
