@@ -6,7 +6,7 @@ UPGRADES; an older database must first be upgraded by an older release of the Pa
 
 import accounts
 
-VERSION = 16
+VERSION = 17
 OLDEST = 13  # The oldest version this release upgrades (see UPGRADES).
 
 SCHEMA = """
@@ -33,6 +33,10 @@ CREATE TABLE part_prefixes (
   description TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
   next_number INTEGER NOT NULL DEFAULT 0 CHECK(next_number BETWEEN 0 AND 1000000),
   exclude_from_bom INTEGER NOT NULL DEFAULT 0 CHECK(exclude_from_bom IN (0,1)));
+CREATE TABLE categories (
+  id INTEGER PRIMARY KEY, prefix_id INTEGER NOT NULL REFERENCES part_prefixes(id),
+  name TEXT NOT NULL COLLATE NOCASE, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  UNIQUE(prefix_id, name));
 CREATE TABLE parts (
   id INTEGER PRIMARY KEY, ipn TEXT UNIQUE NOT NULL, mpn TEXT NOT NULL DEFAULT '',
   manufacturer TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
@@ -183,8 +187,31 @@ def upgrade_15(c):
         raise
 
 
+def upgrade_16(c):
+    """Schema 17: each prefix's categories, managed by administrators. Seeded with the
+    categories parts already have, so every part's category stays valid."""
+    if not c.in_transaction:
+        c.execute('BEGIN IMMEDIATE')
+    try:
+        c.execute(
+            'CREATE TABLE categories ('
+            'id INTEGER PRIMARY KEY, prefix_id INTEGER NOT NULL REFERENCES part_prefixes(id), '
+            'name TEXT NOT NULL COLLATE NOCASE, '
+            'active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), UNIQUE(prefix_id, name))'
+        )
+        c.execute(
+            'INSERT OR IGNORE INTO categories(prefix_id,name) SELECT DISTINCT prefix_id,category '
+            "FROM parts WHERE category!='' ORDER BY prefix_id,category"
+        )
+        c.execute('PRAGMA user_version=17')
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+
+
 # Upgrades from each version to the next: version -> function(connection).
-UPGRADES = {13: upgrade_13, 14: upgrade_14, 15: upgrade_15}
+UPGRADES = {13: upgrade_13, 14: upgrade_14, 15: upgrade_15, 16: upgrade_16}
 
 
 def init(c, username, password):

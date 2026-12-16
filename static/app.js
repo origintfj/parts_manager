@@ -284,11 +284,19 @@ function applyTheme(theme = 'system') {
   }
 }
 function baseRender() {
-  const cats = [...new Set(state.parts.map((p) => p.category).filter(Boolean))].sort();
+  // Category filter values are "<prefix id>|<category name>".
+  const code = Object.fromEntries(state.prefixes.map((x) => [x.id, x.code])),
+    cats = state.categories
+      .map((x) => [`${x.prefix_id}|${x.name}`, `${code[x.prefix_id]} · ${x.name}`])
+      .sort((a, b) => a[1].localeCompare(b[1]));
   const cat = $('#category').value;
   $('#category').innerHTML =
     '<option value="">All categories</option>' +
-    cats.map((c) => `<option ${cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+    cats
+      .map(
+        ([v, l]) => `<option value="${esc(v)}" ${cat === v ? 'selected' : ''}>${esc(l)}</option>`
+      )
+      .join('');
   $('#signed-in-user').textContent = state.me.username + ' · ' + state.me.role;
   $('#nav-users').hidden = !isAdmin();
   $('#nav-prefixes').hidden = !isAdmin();
@@ -323,7 +331,7 @@ function baseRender() {
     filtered = state.parts.filter(
       (p) =>
         matchesLifecycle(p) &&
-        (!cat || p.category === cat) &&
+        (!cat || `${p.prefix_id}|${p.category}` === cat) &&
         (!$('#low').checked || p.quantity < p.minimum) &&
         [p.ipn, p.mpn, p.manufacturer, p.description, p.category, p.package, p.parameters, p.notes]
           .join(' ')
@@ -342,6 +350,19 @@ function baseRender() {
       )
     : `<div class="empty"><h2>${state.parts.length ? 'No matching parts' : 'A place for every component'}</h2><p>${state.parts.length ? 'Try a different search or category.' : 'Add your first part, then record its quantity and storage location.'}</p></div>`;
 }
+// A part's category choices: the active categories of its prefix (see Part prefixes), and
+// the part's current category even if it has since been deactivated.
+function categoryOptions(prefixId, current = '') {
+  const names = state.categories
+    .filter((x) => x.prefix_id === Number(prefixId) && (x.active || x.name === current))
+    .map((x) => x.name);
+  if (current && !names.includes(current)) names.push(current);
+  return [['', prefixId ? 'None' : 'Choose a prefix first'], ...names.map((n) => [n, n])]
+    .map(
+      ([v, l]) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(l)}</option>`
+    )
+    .join('');
+}
 function baseEditPart(id) {
   const p = state.parts.find((x) => x.id === id) || {};
   open(
@@ -355,11 +376,12 @@ function baseEditPart(id) {
             .join(
               ''
             )}</select><span class="muted">Number assigned on save; revision starts at 00.</span></label>`
-    }${field('Manufacturer part number', 'mpn', p.mpn)}${field('Manufacturer', 'manufacturer', p.manufacturer)}${field('Category', 'category', p.category)}${field('Package / footprint', 'package', p.package)}${field('Minimum stock', 'minimum', p.minimum ?? 0, 'number')}${area('Description', 'description', p.description)}${area('Parameters (for example: 10 kΩ · 1% · 100 mW)', 'parameters', p.parameters)}${area('Notes', 'notes', p.notes)}${check('Exclude from BOM (for example mounting holes, fiducials and logos)', 'exclude_from_bom', p.exclude_from_bom)}</div><div class="actions"><button class="primary" type="submit">Save part</button></div></form>`
+    }${field('Manufacturer part number', 'mpn', p.mpn)}${field('Manufacturer', 'manufacturer', p.manufacturer)}<label class="field">Category<select name="category">${categoryOptions(p.prefix_id, p.category)}</select></label>${field('Package / footprint', 'package', p.package)}${field('Minimum stock', 'minimum', p.minimum ?? 0, 'number')}${area('Description', 'description', p.description)}${area('Parameters (for example: 10 kΩ · 1% · 100 mW)', 'parameters', p.parameters)}${area('Notes', 'notes', p.notes)}${check('Exclude from BOM (for example mounting holes, fiducials and logos)', 'exclude_from_bom', p.exclude_from_bom)}</div><div class="actions"><button class="primary" type="submit">Save part</button></div></form>`
   );
   // A new part starts with its prefix's default.
   if (!id)
     $('#part-form [name="prefix_id"]').onchange = (e) => {
+      $('#part-form [name="category"]').innerHTML = categoryOptions(e.target.value);
       const prefix = state.prefixes.find((x) => x.id === Number(e.target.value));
       $('#part-form [name="exclude_from_bom"][type="checkbox"]').checked =
         !!prefix?.exclude_from_bom;
@@ -655,11 +677,13 @@ function renderAdmin() {
   const data = users ? state.users : state.prefixes;
   $('#content').innerHTML = data.length
     ? table(
-        users ? ['Username', 'Role', 'Status'] : ['Prefix', 'Description', 'New parts', 'Status'],
+        users
+          ? ['Username', 'Role', 'Status']
+          : ['Prefix', 'Description', 'Categories', 'New parts', 'Status'],
         data
           .map(
             (x) =>
-              `<tr><td><button class="part-link" data-${users ? 'user' : 'prefix'}="${x.id}">${esc(users ? x.username : x.code)}</button></td><td>${esc(users ? x.role : x.description)}</td>${users ? '' : `<td>${x.exclude_from_bom ? 'Excluded from BOM' : 'In BOM'}</td>`}<td>${x.active ? 'Active' : 'Inactive'}</td></tr>`
+              `<tr><td><button class="part-link" data-${users ? 'user' : 'prefix'}="${x.id}">${esc(users ? x.username : x.code)}</button></td><td>${esc(users ? x.role : x.description)}</td>${users ? '' : `<td>${esc(prefixCategories(x.id)) || '—'}</td><td>${x.exclude_from_bom ? 'Excluded from BOM' : 'In BOM'}</td>`}<td>${x.active ? 'Active' : 'Inactive'}</td></tr>`
           )
           .join('')
       )
@@ -695,6 +719,12 @@ function editUser(id) {
   );
   bindForm('#user-form', { action: 'user', ...(id ? { id } : {}) }, () => $('#dialog').close());
 }
+function prefixCategories(prefixId) {
+  return state.categories
+    .filter((x) => x.prefix_id === prefixId && x.active)
+    .map((x) => x.name)
+    .join(', ');
+}
 function editPrefix(id) {
   const p = state.prefixes.find((x) => x.id === id) || { active: 1 };
   open(
@@ -718,6 +748,56 @@ function editPrefix(id) {
         await refresh();
         $('#dialog').close();
       });
+  if (!id) return;
+  // The prefix's categories: what its parts can choose from.
+  const cats = state.categories.filter((x) => x.prefix_id === id);
+  $('#dialog-body').insertAdjacentHTML(
+    'beforeend',
+    `<h3>Categories</h3><p class="muted">Parts with this prefix choose one of these, or none. A category in use cannot be renamed or deleted; deactivate it to stop offering it.</p>${
+      cats.length
+        ? table(
+            ['Category', 'Status', ''],
+            cats
+              .map(
+                (x) =>
+                  `<tr><td>${esc(x.name)}</td><td>${x.active ? 'Active' : 'Inactive'}</td><td><button type="button" data-edit-category="${x.id}">Edit</button></td></tr>`
+              )
+              .join('')
+          )
+        : '<p class="muted">No categories yet.</p>'
+    }<form id="category-form" class="inline">${field('New category', 'name', '', 'text', true)}<button type="submit">Add category</button></form>`
+  );
+  bindForm('#category-form', { action: 'category', prefix_id: id }, () => editPrefix(id));
+  document
+    .querySelectorAll('[data-edit-category]')
+    .forEach((b) => (b.onclick = () => editCategory(Number(b.dataset.editCategory))));
+}
+function editCategory(id) {
+  const x = state.categories.find((c) => c.id === id),
+    prefix = state.prefixes.find((p) => p.id === x.prefix_id);
+  open(
+    `Edit category · ${prefix.code}`,
+    `<form id="category-edit-form"><div class="grid">${field('Name', 'name', x.name, 'text', true)}${selectField(
+      'Status',
+      'active',
+      [
+        [1, 'Active'],
+        [0, 'Inactive'],
+      ],
+      x.active
+    )}</div><p class="muted">Deactivating a category stops it being offered; parts that have it keep it.</p><div class="actions"><button type="button" id="back-prefix">Back to ${esc(prefix.code)}</button><button type="button" id="delete-category">Delete unused category</button><button type="submit" class="primary">Save category</button></div></form>`
+  );
+  bindForm('#category-edit-form', { action: 'category', id, prefix_id: x.prefix_id }, () =>
+    editPrefix(x.prefix_id)
+  );
+  $('#back-prefix').onclick = () => editPrefix(x.prefix_id);
+  $('#delete-category').onclick = () =>
+    guard(async () => {
+      if (!confirm('Delete this unused category?')) return;
+      await save({ action: 'remove_category', id });
+      await refresh();
+      editPrefix(x.prefix_id);
+    });
 }
 $('#nav-users').onclick = () => {
   view = 'users';
@@ -937,9 +1017,9 @@ function editPart(id) {
   // On a released part only the notes can change: grey out and label everything else.
   if (id && !can(p, 'edit')) {
     const form = $('#part-form');
-    for (const input of form.querySelectorAll('input:not([type="hidden"]),textarea')) {
+    for (const input of form.querySelectorAll('input:not([type="hidden"]),textarea,select')) {
       if (input.name === 'notes') continue;
-      if (input.type === 'checkbox') input.disabled = true;
+      if (input.type === 'checkbox' || input.tagName === 'SELECT') input.disabled = true;
       else input.readOnly = true;
       input.title = 'Locked on release. Create a new revision to change it.';
       const label = input.type === 'checkbox' ? input.nextSibling : input.previousSibling;
@@ -1469,7 +1549,6 @@ function duplicatePart(sourceId) {
     'mpn',
     'manufacturer',
     'description',
-    'category',
     'package',
     'parameters',
     'notes',
@@ -1480,6 +1559,10 @@ function duplicatePart(sourceId) {
   form.elements.prefix_id.value = state.prefixes.some((x) => x.id === p.prefix_id && x.active)
     ? String(p.prefix_id)
     : '';
+  form.elements.category.innerHTML = categoryOptions(
+    form.elements.prefix_id.value,
+    form.elements.prefix_id.value ? p.category : ''
+  );
   form.insertAdjacentHTML(
     'afterbegin',
     '<p>A new part number will be allocated when you save, starting in Draft at revision 00. CAD mappings and BOM contents are copied from the source at save time. Review copied CAD values and BOM lines on the new part after saving. Stock, history, supplier entries and attachments start empty.</p>'

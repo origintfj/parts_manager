@@ -69,12 +69,19 @@ def me(user):
 
 
 def prefixes(c):
-    return [
-        dict(r)
+    """Every prefix, with the categories a part with that prefix can have."""
+    found = [
+        {**dict(r), 'categories': []}
         for r in c.execute(
             'SELECT id,code,description,active,exclude_from_bom FROM part_prefixes ORDER BY code'
         )
     ]
+    by_id = {p['id']: p for p in found}
+    for r in c.execute('SELECT id,prefix_id,name,active FROM categories ORDER BY name'):
+        by_id[r['prefix_id']]['categories'].append(
+            {'id': r['id'], 'name': r['name'], 'active': r['active']}
+        )
+    return found
 
 
 def first(qs, key, default=''):

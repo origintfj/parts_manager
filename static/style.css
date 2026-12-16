@@ -498,7 +498,8 @@ dialog::backdrop {
   margin-top: 6px;
 }
 .field input[readonly],
-.field textarea[readonly] {
+.field textarea[readonly],
+.field select:disabled {
   background: var(--readonly-bg);
   color: var(--readonly-text);
   cursor: not-allowed;

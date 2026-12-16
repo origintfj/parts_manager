@@ -122,11 +122,13 @@ Your user, role and permissions (example above).
 ### `GET /api/prefixes`
 
 ```json
-[{"id": 1, "code": "RES", "description": "Resistors", "active": 1, "exclude_from_bom": 0}]
+[{"id": 1, "code": "RES", "description": "Resistors", "active": 1, "exclude_from_bom": 0,
+  "categories": [{"id": 3, "name": "Chip resistor", "active": 1}]}]
 ```
 
 Use the `id` of an active prefix as `prefix_id` when creating parts. Only administrators can
-create prefixes. `exclude_from_bom` is the default for new parts with that prefix.
+create prefixes. `exclude_from_bom` is the default for new parts with that prefix. A part's
+`category` must be one of its prefix's active `categories` (by name, any case), or blank.
 
 ### `GET /api/parts`
 
@@ -279,6 +281,15 @@ signed-in user may export. If the export cannot run, the response is 400 with `e
 | ------------ | ------ | ----- |
 | `cad_save`   | `part_id`, `label` (name), `symbol` (`Library:Symbol`, e.g. `Device:R`), `reference` (letters, e.g. `R`), optional `footprint` (`Library:Footprint`), `value`, `datasheet` (http/https URL), `is_default`, `enabled` (default true), `exclude_from_sim` (default false). Add `id` to edit an existing mapping. | Draft parts only, except that Editors and Administrators may edit an existing mapping on a released part as long as `label`, `symbol`, `footprint` and `reference` stay the same. Returns the mapping `id`. |
 | `cad_remove` | `part_id`, `id` | Draft parts only. |
+
+### Prefixes and categories (administrators)
+
+| Action            | Fields | Notes |
+| ----------------- | ------ | ----- |
+| `prefix`          | `code` (three letters), `description`, `active`, `exclude_from_bom`; `id` to edit | A prefix in use cannot be renamed. |
+| `remove_prefix`   | `id`   | Unused prefixes only. |
+| `category`        | `prefix_id`, `name`, `active` (default `1`); `id` to edit | A category in use cannot be renamed or moved to another prefix, only deactivated. A deactivated category stays on its parts but cannot be chosen for others. |
+| `remove_category` | `id`   | Unused categories only. |
 
 ### Your account
 

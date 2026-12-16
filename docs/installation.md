@@ -67,6 +67,10 @@ Sign in as the administrator and work through the sidebar:
    `RES-000001-00`, … (prefix, six-digit number, two-digit revision). Numbers are never
    reused. A prefix in use cannot be renamed or deleted, only deactivated. Tick *Exclude new
    parts from the BOM by default* for prefixes such as mounting holes or fiducials.
+   Open a prefix to add its **categories**, the list its parts choose from (e.g. *Ceramic
+   (MLCC)* and *Electrolytic* for `CAP`). Like prefixes, a category in use cannot be renamed
+   or deleted, only deactivated. `scripts/categories.py` can add a suggested set and assign
+   existing parts to them; see [Scripts and AI agents](agents.md).
 2. **Users** — add accounts for the people (and agents) who will use the app, each with a
    role; see [Users and roles](#users-and-roles).
 3. **Company settings** — optional company name and logo (PNG, JPEG, GIF or WebP, max 2 MB)

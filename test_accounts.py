@@ -83,10 +83,11 @@ class AccountsTest(unittest.TestCase):
         with app.connect() as c:
             c.execute('DROP TABLE images')
             c.execute('ALTER TABLE users DROP COLUMN theme')
+            c.execute('DROP TABLE categories')
             c.execute('PRAGMA user_version=13')
         app.init()
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 16)
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 17)
             self.assertEqual(c.execute('SELECT theme FROM users').fetchone()[0], 'system')
 
     def test_password_and_roles_over_http(self):

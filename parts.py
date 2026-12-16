@@ -108,6 +108,12 @@ def save_part(c, d, user, origin=None):
         ).fetchone()[0]
         d = {'exclude_from_bom': default, **d, 'ipn': ipn}
     values = {k: clean(d, k, k == 'ipn') for k in TEXT_FIELDS}
+    values['category'] = accounts.check_category(
+        c,
+        current['prefix_id'] if current else prefix_id,
+        values['category'],
+        current['category'] if current else None,
+    )
     values['minimum'] = integer(d.get('minimum', 0))
     values['exclude_from_bom'] = cad.flag(d, 'exclude_from_bom')
     values['agent_edit'] = cad.flag(d, 'agent_edit')
@@ -159,6 +165,8 @@ def duplicate(c, d, user):
     # Only specification fields are inherited; operational records start empty.
     values = {key: d.get(key, source[key]) for key in SPEC_FIELDS}
     prefix_id = d.get('prefix_id', source['prefix_id'])
+    if 'category' not in d and int(prefix_id) != source['prefix_id']:
+        values['category'] = ''  # Categories belong to a prefix.
     result = save_part(
         c,
         dict(values, action='part', prefix_id=prefix_id),
@@ -564,6 +572,8 @@ ACTIONS = {
     'user': accounts.action,
     'prefix': accounts.action,
     'remove_prefix': accounts.action,
+    'category': accounts.action,
+    'remove_category': accounts.action,
     'password': accounts.action,
     'theme': accounts.action,
     'cad_save': cad.action,

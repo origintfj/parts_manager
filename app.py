@@ -315,6 +315,7 @@ class Handler(BaseHTTPRequestHandler):
                 'settings': structure.settings(c),
                 'me': {k: self.user[k] for k in ('id', 'username', 'role', 'theme')},
                 'prefixes': rows(c, 'SELECT * FROM part_prefixes ORDER BY code'),
+                'categories': rows(c, 'SELECT * FROM categories ORDER BY name'),
                 'users': rows(c, users) if is_admin else [],
                 'parts': parts,
                 'boms': rows(c, 'SELECT * FROM boms ORDER BY name COLLATE NOCASE'),
@@ -489,7 +490,7 @@ class Handler(BaseHTTPRequestHandler):
             self.discard_stored()
             self.send_error_json(
                 400,
-                'Duplicate username, prefix, part number or BOM name, '
+                'Duplicate username, prefix, category, part number or BOM name, '
                 'or referenced record no longer exists.',
             )
         except (ValueError, KeyError, TypeError, OverflowError) as e:

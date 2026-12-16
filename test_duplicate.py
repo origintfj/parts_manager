@@ -17,6 +17,7 @@ class DuplicateTests(unittest.TestCase):
         with app.connect() as c:
             self.user = dict(c.execute('SELECT * FROM users').fetchone())
         self.act(action='prefix', code='RES', description='Resistors')
+        self.act(action='category', prefix_id=1, name='Passives')
         self.source = self.act(
             action='part',
             prefix_id=1,

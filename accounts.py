@@ -85,6 +85,63 @@ def requested_password(d):
     return d.get('password')
 
 
+def category_row(c, id):
+    row = c.execute('SELECT * FROM categories WHERE id=?', (int(id),)).fetchone()
+    if not row:
+        raise ValueError('Category not found.')
+    return row
+
+
+def category_used(c, category):
+    return c.execute(
+        'SELECT 1 FROM parts WHERE prefix_id=? AND category=? COLLATE NOCASE',
+        (category['prefix_id'], category['name']),
+    ).fetchone()
+
+
+def save_category(c, d):
+    """Add a category to a prefix, or change one (with `id`). Like a prefix, a category in
+    use cannot be renamed or moved to another prefix, only deactivated."""
+    name = str(d.get('name', '')).strip()
+    if not name or len(name) > 100:
+        raise ValueError('Enter a category name of up to 100 characters.')
+    prefix_id = int(d.get('prefix_id', 0))
+    if not c.execute('SELECT 1 FROM part_prefixes WHERE id=?', (prefix_id,)).fetchone():
+        raise ValueError('Prefix not found.')
+    active = 1 if str(d.get('active', '1')) == '1' else 0
+    if d.get('id'):
+        old = category_row(c, d['id'])
+        if (name != old['name'] or prefix_id != old['prefix_id']) and category_used(c, old):
+            raise ValueError('A category in use cannot be renamed or moved. Deactivate it instead.')
+        c.execute(
+            'UPDATE categories SET prefix_id=?,name=?,active=? WHERE id=?',
+            (prefix_id, name, active, old['id']),
+        )
+    else:
+        c.execute(
+            'INSERT INTO categories(prefix_id,name,active) VALUES (?,?,?)',
+            (prefix_id, name, active),
+        )
+
+
+def check_category(c, prefix_id, name, current=None):
+    """The category to store on a part: blank, its current one, or an active category of
+    its prefix (spelt as the category is). ValueError otherwise."""
+    name = name.strip()
+    if not name or name == current:
+        return name
+    row = c.execute(
+        'SELECT name FROM categories WHERE prefix_id=? AND name=? AND active=1', (prefix_id, name)
+    ).fetchone()
+    if not row:
+        code = c.execute('SELECT code FROM part_prefixes WHERE id=?', (prefix_id,)).fetchone()
+        raise ValueError(
+            f'"{name}" is not a category of {code[0] if code else "this prefix"}. '
+            'An administrator adds categories under Part prefixes.'
+        )
+    return row['name']
+
+
 def action(c, d, user):
     act = d.get('action')
     if act == 'password':
@@ -190,7 +247,15 @@ def action(c, d, user):
         id = int(d['id'])
         if c.execute('SELECT 1 FROM parts WHERE prefix_id=?', (id,)).fetchone():
             raise ValueError('This prefix is in use. Deactivate it instead.')
+        c.execute('DELETE FROM categories WHERE prefix_id=?', (id,))
         c.execute('DELETE FROM part_prefixes WHERE id=?', (id,))
+    elif act == 'category':
+        save_category(c, d)
+    elif act == 'remove_category':
+        old = category_row(c, d['id'])
+        if category_used(c, old):
+            raise ValueError('This category is in use. Deactivate it instead.')
+        c.execute('DELETE FROM categories WHERE id=?', (old['id'],))
     else:
         raise ValueError('Unknown action.')
     return {'ok': True}

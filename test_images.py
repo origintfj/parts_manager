@@ -113,10 +113,11 @@ class ImageTests(unittest.TestCase):
     def test_schema_14_upgrade_adds_images(self):
         with app.connect() as c:
             c.execute('DROP TABLE images')
+            c.execute('DROP TABLE categories')
             c.execute('PRAGMA user_version=14')
         app.init()
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 16)
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 17)
             self.assertEqual(c.execute('SELECT COUNT(*) FROM images').fetchone()[0], 0)
 
     def test_schema_15_upgrade_allows_new_file_types(self):
@@ -135,10 +136,11 @@ class ImageTests(unittest.TestCase):
             )
             c.execute('INSERT INTO attachments SELECT * FROM attachments_old')
             c.execute('DROP TABLE attachments_old')
+            c.execute('DROP TABLE categories')
             c.execute('PRAGMA user_version=15')
         app.init()
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 16)
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 17)
         for kind in ('model', 'fabrication'):
             action = {'action': 'attachment_kind', 'id': file_id, 'kind': kind}
             self.assertEqual(self.call('POST', '/api/action', action, admin)[0], 200)

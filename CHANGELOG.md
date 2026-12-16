@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Categories belong to prefixes** (schema 17). Administrators keep each prefix's list of
+  categories under **Part prefixes**; a part's category is chosen from its prefix's list (or
+  None) instead of typed. Like prefixes, a category in use cannot be renamed or deleted, only
+  deactivated. The upgrade adds the categories parts already have. The catalogue filter lists
+  categories as prefix · category. New actions `category` and `remove_category`, and
+  `categories` on each prefix in `GET /api/prefixes`. `scripts/categories.py` adds a suggested
+  set of categories and assigns existing parts to them (see docs/agents.md).
 - **3D model and fabrication file types** (schema 16). Attachments can be marked *3D model*
   (STEP, IGES) or *Fabrication file* (STL, 3MF, DXF: what is sent to the maker). *Assembly
   drawing* is now *Drawing*, for mechanical drawings too. Attachment types are now checked by

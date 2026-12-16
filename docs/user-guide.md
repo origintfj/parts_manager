@@ -47,7 +47,13 @@ middle-click, Ctrl/Cmd-click or the browser's context menu open a part in a new 
 
 **+ Add part** chooses a prefix and allocates the next number at revision `00`. Parts have
 manufacturer, manufacturer part number (MPN), description, category, package, parameters,
-notes and a minimum stock level. Categories, parameters and locations are free text.
+notes and a minimum stock level. Parameters and locations are free text.
+
+The **category** is chosen from a list that belongs to the part's prefix, for example *Test
+point* or *Mounting hole* for `BRD` parts, or left as *None* where the prefix says it all.
+Administrators maintain each prefix's categories under **Part prefixes** (open a prefix). The
+catalogue's category filter lists them as prefix · category. A category is part of the
+specification, so it is locked on release like the rest.
 *Exclude from BOM* starts with the prefix's default and can be changed on a draft; it is for
 items such as mounting holes, fiducials and logos, which BOM imports skip and KiCad leaves out
 of its BOM.

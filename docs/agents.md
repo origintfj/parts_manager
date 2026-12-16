@@ -50,3 +50,28 @@ permission rules, error responses and step-by-step recipes; give it to the agent
   history; see [Change history and undo](user-guide.md#change-history-and-undo).
 - Use HTTPS (via the NAS reverse proxy) if the agent reaches the app over an untrusted
   network: the token is sent with every request.
+
+## Assigning categories to existing parts
+
+`scripts/categories.py` gives every part a category from its prefix's list. It runs on any
+computer with Python 3 (nothing to install) and talks to the app through the API. Use a
+**super administrator**'s token, since only a super administrator can change a released
+part's category. Each command only shows what it would do until you add `--apply`.
+
+```bash
+export PARTS_URL=http://<nas-address>:8085 PARTS_TOKEN=<token>
+python3 scripts/categories.py seed --apply           # add the suggested categories to each prefix
+python3 scripts/categories.py suggest > categories.csv
+```
+
+`categories.csv` lists every part with its current category and a suggested one, guessed
+from its description. Correct the `category` column (blank means none), then:
+
+```bash
+python3 scripts/categories.py apply categories.csv           # what would change
+python3 scripts/categories.py apply categories.csv --apply   # change it
+```
+
+`apply` adds any category in the file that its prefix does not have yet, and lists
+categories that no part will use afterwards, so you can delete them under **Part prefixes**.
+Every change is recorded in the part's change history.

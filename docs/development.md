@@ -33,7 +33,7 @@ the app.
 | `app.py`          | Entry point: configuration, database setup, HTTP routes, backup snapshots |
 | `schema.py`       | The database schema, and upgrades from earlier versions (`UPGRADES`)    |
 | `parts.py`        | Part, stock, supplier and BOM-line actions; dispatches all `/api/action` requests |
-| `accounts.py`     | Users, roles, password policy and hashing, prefixes and number allocation |
+| `accounts.py`     | Users, roles, password policy and hashing, prefixes, categories and number allocation |
 | `sessions.py`     | Browser sign-in sessions (cookie tokens, stored hashed)                 |
 | `lifecycle.py`    | Draft/Active/Obsolete transitions and part-owned BOMs                   |
 | `structure.py`    | Where-used and BOM expansion, company settings and logo checks          |
@@ -48,6 +48,7 @@ the app.
 | `exports.py`      | CEM exports: gathering and checking the data, running the script, building the zip |
 | `sandbox.py`      | Runs one export script in its own process, with time and memory limits  |
 | `cem_scripts/`    | Example export scripts (JLCPCB), uploaded through the web app            |
+| `scripts/`        | Scripts run against the API from another computer (`categories.py`)      |
 | `static/`         | Browser UI (`index.html`, `app.js`, `style.css`, login page)            |
 | `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
 | `docs/`           | Documentation, and its screenshots in `docs/images/`                    |
