@@ -133,26 +133,19 @@ def zip_members(path):
         return []
 
 
-def fab_files(c, part, lines):
+def fab_files(c, part, bom):
     """The assembly's files, then the fab files (FAB_KINDS) of the parts on its BOM."""
-    files = [
-        {**dict(f), 'part': part['ipn']}
+    kinds = ','.join('?' * len(FAB_KINDS))
+    return [
+        dict(f)
         for f in c.execute(
-            'SELECT id,name,kind,stored FROM attachments WHERE part_id=? AND deleted IS NULL '
-            'ORDER BY id',
-            (part['id'],),
+            'SELECT a.id,a.name,a.kind,a.stored,p.ipn AS part FROM attachments a '
+            'JOIN parts p ON p.id=a.part_id WHERE a.deleted IS NULL AND (a.part_id=? OR '
+            f'(a.kind IN ({kinds}) AND a.part_id IN (SELECT part_id FROM lines WHERE bom_id=?))) '
+            'ORDER BY a.part_id!=?, p.ipn, a.id',
+            (part['id'], *FAB_KINDS, bom['id'] if bom else None, part['id']),
         )
     ]
-    for line in lines:
-        files += [
-            {**dict(f), 'part': line['ipn']}
-            for f in c.execute(
-                'SELECT id,name,kind,stored FROM attachments WHERE part_id=? AND deleted IS NULL '
-                f'AND kind IN ({",".join("?" * len(FAB_KINDS))}) ORDER BY id',
-                (line['part_id'], *FAB_KINDS),
-            )
-        ]
-    return files
 
 
 def gather(c, data_dir, part, cem):
@@ -177,7 +170,7 @@ def gather(c, data_dir, part, cem):
         ).fetchall()
     if not lines:
         problems.append(f'{part["ipn"]} has no BOM lines. Import or add its BOM first.')
-    files = fab_files(c, part, lines)
+    files = fab_files(c, part, bom)
     positions = [f for f in files if f['kind'] == 'position']
     rows = []
     if len(positions) != 1:
