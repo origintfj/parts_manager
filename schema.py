@@ -6,7 +6,7 @@ UPGRADES; an older database must first be upgraded by an older release of the Pa
 
 import accounts
 
-VERSION = 15
+VERSION = 16
 OLDEST = 13  # The oldest version this release upgrades (see UPGRADES).
 
 SCHEMA = """
@@ -95,8 +95,7 @@ CREATE TABLE attachments (
   id INTEGER PRIMARY KEY, part_id INTEGER REFERENCES parts(id),
   name TEXT NOT NULL, stored TEXT UNIQUE NOT NULL,
   deleted TEXT, deleted_by INTEGER REFERENCES users(id),
-  kind TEXT NOT NULL DEFAULT ''
-    CHECK(kind IN ('','datasheet','schematic','gerbers','position','drawing')));
+  kind TEXT NOT NULL DEFAULT '');
 CREATE TABLE images (
   id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL REFERENCES parts(id),
   name TEXT NOT NULL, stored TEXT UNIQUE NOT NULL, mime TEXT NOT NULL,
@@ -158,8 +157,34 @@ def upgrade_14(c):
         raise
 
 
+def upgrade_15(c):
+    """Schema 16: attachment types are checked by the app (cems.ATTACHMENT_KINDS), not the
+    schema. SQLite cannot drop a CHECK, so the attachments table is rebuilt."""
+    if not c.in_transaction:
+        c.execute('BEGIN IMMEDIATE')
+    try:
+        c.execute(
+            'CREATE TABLE attachments_new ('
+            'id INTEGER PRIMARY KEY, part_id INTEGER REFERENCES parts(id), '
+            'name TEXT NOT NULL, stored TEXT UNIQUE NOT NULL, '
+            'deleted TEXT, deleted_by INTEGER REFERENCES users(id), '
+            "kind TEXT NOT NULL DEFAULT '')"
+        )
+        c.execute(
+            'INSERT INTO attachments_new(id,part_id,name,stored,deleted,deleted_by,kind) '
+            'SELECT id,part_id,name,stored,deleted,deleted_by,kind FROM attachments'
+        )
+        c.execute('DROP TABLE attachments')
+        c.execute('ALTER TABLE attachments_new RENAME TO attachments')
+        c.execute('PRAGMA user_version=16')
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+
+
 # Upgrades from each version to the next: version -> function(connection).
-UPGRADES = {13: upgrade_13, 14: upgrade_14}
+UPGRADES = {13: upgrade_13, 14: upgrade_14, 15: upgrade_15}
 
 
 def init(c, username, password):

@@ -39,8 +39,8 @@ DATA = Path(os.environ.get('DATA_DIR', './data'))
 STATIC = Path(__file__).parent / 'static'
 USER = os.environ.get('APP_USER', 'admin')
 PASSWORD = os.environ.get('APP_PASSWORD', '')
-MAX_BODY = 21 * 1024 * 1024
-MAX_UPLOAD = 20 * 1024 * 1024
+MAX_BODY = 51 * 1024 * 1024
+MAX_UPLOAD = 50 * 1024 * 1024
 MAX_LOGIN_BODY = 8192
 
 CSP = (
@@ -475,7 +475,7 @@ class Handler(BaseHTTPRequestHandler):
             if signing_in and length > MAX_LOGIN_BODY:
                 raise ValueError('Request too large.')
             if length <= 0 or length > MAX_BODY:
-                raise ValueError('File/request exceeds the 20 MB limit.')
+                raise ValueError('File/request exceeds the 50 MB limit.')
             body = self.rfile.read(length)
             if len(body) != length:
                 raise ValueError('Incomplete request.')
@@ -589,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
         if not name or len(name) > 255:
             raise ValueError('Invalid filename.')
         if len(body) > MAX_UPLOAD:
-            raise ValueError('Files must be 20 MB or smaller.')
+            raise ValueError('Files must be 50 MB or smaller.')
         if not c.execute('SELECT 1 FROM parts WHERE id=?', (part,)).fetchone():
             raise ValueError('Part not found.')
         permissions.require(c, self.user, part, 'attach')

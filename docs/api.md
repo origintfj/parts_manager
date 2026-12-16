@@ -83,11 +83,12 @@ Every part in a response tells you what *you* may do with it:
 - `can_change` — you may edit its design (specification, BOM, CAD mappings) now. False for
   released parts, for everyone except super administrators.
 - `allowed` — the full answer: `{"edit", "cad_details", "suppliers", "stock", "attach",
-  "delete_attachments", "restore_attachments", "images", "lifecycle", "share", "delete",
-  "revise"}`,
+  "delete_attachments", "restore_attachments", "images", "notes", "lifecycle", "share",
+  "delete", "revise"}`,
   each `true` or `false`. `share` is changing `agent_edit`; `revise` is creating a new
   revision or duplicate; `cad_details` is changing the value, datasheet, simulation,
-  preferred and enabled settings of existing CAD mappings (also after release, for staff).
+  preferred and enabled settings of existing CAD mappings (also after release, for staff);
+  `notes` is changing only the notes (also after release, for staff).
 
 Check `allowed` before acting rather than relying on errors. `GET /api/me` describes your
 role's permissions in general.
@@ -173,7 +174,7 @@ Fields: `id`, `ipn`, `prefix`, `prefix_id`, `part_number`, `revision`, `lifecycl
 
 - `stock` — `[{"location", "quantity"}]`
 - `offers` — supplier entries `[{"id", "supplier", "sku", "price", "currency", "url", "cem_id", "cem", "preferred", "rot_offset", "x_offset", "y_offset", "notes"}]`. `cem_id`/`cem` name the CEM whose part number the entry is (or null). The offsets are placement corrections for that CEM (see [CEM exports](exports.md)).
-- `attachments` — `[{"id", "name", "kind", "download_url"}]`. `kind` is `""` (other), `datasheet`, `schematic`, `gerbers`, `position` or `drawing`.
+- `attachments` — `[{"id", "name", "kind", "download_url"}]`. `kind` is `""` (other), `datasheet`, `schematic`, `gerbers`, `position`, `drawing`, `model` (3D model, such as STEP) or `fabrication` (files sent to the maker, such as STL, 3MF or DXF).
 - `images` — preview images, main image first: `[{"id", "name", "main", "url"}]`
 - `cems` — the CEMs that can build this assembly `[{"id", "name", "active"}]`
 - `bom` — `null`, or `{"id", "lines": [{"line_id", "part_id", "ipn", "description", "lifecycle", "quantity", "refs"}]}`
@@ -232,6 +233,7 @@ editing a part or CAD mapping, fields you leave out keep their current values.
 | ----------- | --------------------------------------------------------------------- | ----- |
 | `part`      | **Create:** `prefix_id` (required), `description`, `manufacturer`, `mpn`, `category`, `package`, `parameters`, `notes`, `minimum` (whole number ≥ 0), `exclude_from_bom` (`1` or `0`; default: the prefix's), optional `supplier` + `sku` to add a first supplier entry | Starts in Draft at revision 00. Returns `id` and `part` (with its new `ipn`). |
 | `part`      | **Edit:** `id` plus any of the fields above except `prefix_id`        | Draft only. |
+| `notes`     | `id`, `notes`                                                         | Changes only the notes. Like `part` on drafts; editors and administrators can also do it after release. Logged as `edited`. |
 | `part`      | `agent_edit`: `1` or `0`, on create or edit                           | Opens the draft to drafters (or closes it). Editors and administrators only. |
 | `revision`  | `id` of the part to revise                                            | New draft revision of the same number with the next revision, copying specification, BOM, CAD mappings, supplier entries (with their CEM corrections) and files (not stock). Older revisions keep their own lifecycle. |
 | `duplicate` | `source_id`, optional `prefix_id` and any specification field to override | New part number at revision 00, copying specification, BOM and CAD mappings. |
@@ -286,7 +288,7 @@ signed-in user may export. If the export cannot run, the response is 400 with `e
 
 ## Files: `POST /api/upload`
 
-Attach a file (up to 20 MB) by sending its raw bytes:
+Attach a file (up to 50 MB) by sending its raw bytes:
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $PARTS_TOKEN" --data-binary @datasheet.pdf \

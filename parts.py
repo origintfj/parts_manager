@@ -138,6 +138,19 @@ def save_part(c, d, user, origin=None):
     return {'id': part_id}
 
 
+def save_notes(c, d, user):
+    """Change only a part's notes. Unlike the rest of the specification, staff can still do
+    this after release (permission 'notes'), since notes do not change what is built."""
+    begin(c)
+    part = lifecycle.part(c, d['id'])
+    notes = clean(d, 'notes')
+    c.execute('UPDATE parts SET notes=? WHERE id=?', (notes, part['id']))
+    changed = history.changes(part, {'notes': notes}, ['notes'])
+    if changed:
+        history.log(c, part['id'], user, 'edited', changes=changed)
+    return {'id': part['id']}
+
+
 def duplicate(c, d, user):
     if not user or user['role'] == 'viewer':
         raise PermissionError('Read-only account.')
@@ -529,6 +542,7 @@ def image_action(handler):
 
 ACTIONS = {
     'part': save_part,
+    'notes': save_notes,
     'duplicate': duplicate,
     'revision': revision,
     'stock': adjust_stock,
@@ -570,6 +584,7 @@ def scalar(c, sql, arg):
 # For each action on an existing part: how to find that part from the request.
 PART_TARGETS = {
     'part': lambda c, d: d['id'],
+    'notes': lambda c, d: d['id'],
     'duplicate': lambda c, d: d['source_id'],
     'revision': lambda c, d: d['id'],
     'stock': lambda c, d: d['part_id'],
@@ -602,6 +617,7 @@ PART_TARGETS = {
 # The permission (see permissions.allowed) each action needs on the part it targets.
 ACTION_PERMISSIONS = {
     'part': 'edit',
+    'notes': 'notes',
     'duplicate': 'revise',
     'revision': 'revise',
     'stock': 'stock',

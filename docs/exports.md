@@ -133,7 +133,7 @@ or fab files (Gerbers and position files) of parts on its BOM: the ones listed i
     "attachments": [                  # the assembly's files, then its BOM parts' fab files
         {"id": 47, "name": "gerbers.zip", "kind": "gerbers", "part": "PCB-000000-00",
          "members": ["board-F_Cu.gtl", …]},   # part: the part the file is attached to
-    ],                                # kind: "", datasheet, schematic, gerbers, position, drawing
+    ],                                # kind: "", datasheet, schematic, gerbers, position, drawing, model, fabrication
     "notes": ["…"],                   # the checks' notes, e.g. placements left out
 }
 ```

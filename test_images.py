@@ -75,6 +75,24 @@ class ImageTests(unittest.TestCase):
         self.call('POST', '/api/action', {'action': 'delete_part', 'id': new['id']}, admin)
         self.assertEqual(len(self.stored()), 2)
 
+    def test_notes_stay_editable_after_release(self):
+        part = self.call('POST', '/api/action', {'action': 'part', 'prefix_id': 1})[1]['id']
+        notes = {'action': 'notes', 'id': part, 'notes': 'Fit before the lid.'}
+        self.assertEqual(self.call('POST', '/api/action', notes)[0], 200)  # The agent's own draft.
+        self.act(self.admin, action='lifecycle', id=part, lifecycle='active')
+        self.assertEqual(self.call('POST', '/api/action', notes)[0], 403)  # Drafters: drafts only.
+        admin = self.admin_token()
+        r = self.call('POST', '/api/action', {**notes, 'notes': 'Torque to 0.5 Nm.'}, admin)[1]
+        self.assertEqual(r['part']['notes'], 'Torque to 0.5 Nm.')
+        self.assertTrue(r['part']['allowed']['notes'])
+        self.assertEqual(
+            r['part']['history'][0]['details']['changes'],
+            {'notes': ['Fit before the lid.', 'Torque to 0.5 Nm.']},
+        )
+        # The rest of the specification stays locked.
+        spec = {'action': 'part', 'id': part, 'description': 'Changed'}
+        self.assertEqual(self.call('POST', '/api/action', spec, admin)[0], 400)
+
     def test_viewable_files_open_in_the_browser(self):
         upload = f'/api/upload?part_id={self.admin_part}&name=%s'
         admin = self.admin_token()
@@ -98,8 +116,34 @@ class ImageTests(unittest.TestCase):
             c.execute('PRAGMA user_version=14')
         app.init()
         with app.connect() as c:
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 15)
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 16)
             self.assertEqual(c.execute('SELECT COUNT(*) FROM images').fetchone()[0], 0)
+
+    def test_schema_15_upgrade_allows_new_file_types(self):
+        upload = f'/api/upload?part_id={self.admin_part}&name=board.step&kind=%s'
+        admin = self.admin_token()
+        file_id = self.call('POST', upload % 'drawing', raw=b'ISO-10303-21;', token=admin)[1]['id']
+        with app.connect() as c:
+            # The schema 15 table, whose CHECK did not allow the 3D model types.
+            c.execute('ALTER TABLE attachments RENAME TO attachments_old')
+            c.execute(
+                'CREATE TABLE attachments (id INTEGER PRIMARY KEY, '
+                'part_id INTEGER REFERENCES parts(id), name TEXT NOT NULL, '
+                'stored TEXT UNIQUE NOT NULL, deleted TEXT, '
+                'deleted_by INTEGER REFERENCES users(id), kind TEXT NOT NULL DEFAULT '
+                "'' CHECK(kind IN ('','datasheet','schematic','gerbers','position','drawing')))"
+            )
+            c.execute('INSERT INTO attachments SELECT * FROM attachments_old')
+            c.execute('DROP TABLE attachments_old')
+            c.execute('PRAGMA user_version=15')
+        app.init()
+        with app.connect() as c:
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 16)
+        for kind in ('model', 'fabrication'):
+            action = {'action': 'attachment_kind', 'id': file_id, 'kind': kind}
+            self.assertEqual(self.call('POST', '/api/action', action, admin)[0], 200)
+        self.assertEqual(self.call('POST', upload % 'model', raw=b'x', token=admin)[0], 200)
+        self.assertEqual(self.call('POST', upload % 'video', raw=b'x', token=admin)[0], 400)
 
 
 if __name__ == '__main__':

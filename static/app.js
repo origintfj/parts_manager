@@ -25,38 +25,81 @@ const can = (p, what) => !!p?.allowed?.[what];
 const isSuper = () => state.me.role === 'superadmin';
 const isAdmin = () => isSuper() || state.me.role === 'admin';
 const isStaff = () => isAdmin() || state.me.role === 'editor';
-// One line describing a change-log entry (see history.py for the events).
+// Yes/no settings, shown as Yes or No in the change history.
+const FLAGS = [
+  'exclude_from_bom',
+  'agent_edit',
+  'preferred',
+  'enabled',
+  'is_default',
+  'exclude_from_sim',
+];
+// A word-level diff of two values as HTML: removed text struck through in red (<del>), added
+// text in green (<ins>). Short values, and long ones too different to compare, are shown whole.
+function diffHtml(key, a, b) {
+  const show = (v) =>
+    FLAGS.includes(key) ? (Number(v) ? 'Yes' : 'No') : key === 'kind' ? (KINDS[v] ?? v) : v;
+  const [x, y] = [a, b].map((v) => (v === null || v === undefined ? '' : String(show(v))));
+  const del = (t) => (t ? `<del>${esc(t)}</del>` : ''),
+    ins = (t) => (t ? `<ins>${esc(t)}</ins>` : '');
+  const p = x.split(/(\s+)/),
+    q = y.split(/(\s+)/);
+  if (!x || !y || p.length < 4 || q.length < 4 || p.length * q.length > 250000)
+    return [del(x), ins(y)].filter(Boolean).join(' ');
+  // Longest common subsequence of words, then walk it, grouping runs of changes.
+  const L = Array.from({ length: p.length + 1 }, () => new Uint16Array(q.length + 1));
+  for (let i = p.length - 1; i >= 0; i--)
+    for (let j = q.length - 1; j >= 0; j--)
+      L[i][j] = p[i] === q[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let html = '',
+    gone = '',
+    added = '';
+  const flush = () => {
+    html += del(gone) + ins(added);
+    gone = added = '';
+  };
+  let i = 0,
+    j = 0;
+  while (i < p.length || j < q.length) {
+    if (i < p.length && j < q.length && p[i] === q[j]) {
+      flush();
+      html += esc(p[i]);
+      i++;
+      j++;
+    } else if (j < q.length && (i === p.length || L[i][j + 1] >= L[i + 1][j])) added += q[j++];
+    else gone += p[i++];
+  }
+  flush();
+  return html;
+}
+// A change-log entry as HTML: what happened, then each changed field as a diff
+// (see history.py for the events).
 function describeChange(e) {
-  const d = e.details,
-    show = (v) => (v === '' || v === null || v === undefined ? '(blank)' : String(v)),
-    diff = (changes) =>
-      Object.entries(changes || {})
-        .map(([k, [a, b]]) => `${k.replaceAll('_', ' ')}: ${show(a)} → ${show(b)}`)
-        .join('; ');
+  const d = e.details;
   const text = {
     created: d.revision_of
       ? 'New revision of ' + d.revision_of
       : d.duplicated_from
         ? 'Duplicated from ' + d.duplicated_from
         : 'Created',
-    edited: 'Edited — ' + diff(d.changes),
-    lifecycle: 'Lifecycle — ' + diff(d.changes),
+    edited: 'Edited',
+    lifecycle: 'Lifecycle',
     deleted:
       'Draft deleted' + (d.attachments?.length ? ' with files ' + d.attachments.join(', ') : ''),
     supplier_added: `Supplier added: ${d.supplier} ${d.sku || ''}`,
     supplier_removed: `Supplier removed: ${d.supplier} ${d.sku || ''}`,
-    supplier_changed: `Supplier ${d.supplier} ${d.sku || ''} — ` + diff(d.changes),
+    supplier_changed: `Supplier ${d.supplier} ${d.sku || ''}`,
     cem_linked: 'CEM added: ' + d.cem,
     cem_unlinked: 'CEM removed: ' + d.cem,
     exported: `Exported for ${d.cem} (script version ${d.version}): ${(d.files || []).map((f) => f.path).join(', ')}`,
-    attachment_kind: `File ${d.name} — ` + diff(d.changes),
+    attachment_kind: `File ${d.name}`,
     bom_created: 'BOM created',
     bom_cleared: 'BOM lines cleared (' + d.reason + ')',
     bom_line_added: `BOM line added: ${d.part} × ${d.quantity}${d.refs ? ' (' + d.refs + ')' : ''}`,
-    bom_line_changed: `BOM line ${d.part} — ` + diff(d.changes),
+    bom_line_changed: `BOM line ${d.part}`,
     bom_line_removed: `BOM line removed: ${d.part} × ${d.quantity}`,
     cad_added: 'CAD mapping added: ' + d.label,
-    cad_changed: `CAD mapping ${d.label} — ` + diff(d.changes),
+    cad_changed: `CAD mapping ${d.label}`,
     cad_removed: 'CAD mapping removed: ' + d.label,
     attachment_added: 'File added: ' + d.name,
     attachment_deleted: 'File deleted: ' + d.name,
@@ -65,7 +108,11 @@ function describeChange(e) {
     image_deleted: 'Image deleted: ' + d.name,
     image_main: 'Main image: ' + d.name,
   }[e.event];
-  return text || e.event;
+  const changes = Object.entries(d.changes || {}).map(
+    ([k, [a, b]]) =>
+      `<div class="change"><span class="change-field">${esc(k.replaceAll('_', ' '))}:</span> ${diffHtml(k, a, b)}</div>`
+  );
+  return esc(text || e.event) + changes.join('');
 }
 function toast(s) {
   $('#toast').textContent = s;
@@ -110,7 +157,9 @@ const KINDS = {
   schematic: 'Schematic',
   gerbers: 'Gerbers',
   position: 'Position file',
-  drawing: 'Assembly drawing',
+  drawing: 'Drawing',
+  model: '3D model',
+  fabrication: 'Fabrication file',
 };
 function kindOptions(kind) {
   return Object.entries(KINDS)
@@ -361,7 +410,7 @@ async function baseShowPart(id) {
   if (!p) return;
   page(
     p.ipn,
-    `<section id="sec-overview"><div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div><div class="overview-body"><div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}</div>${gallery(p, d.images)}</div></section><section id="sec-stock"><h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form></section><section id="sec-suppliers"><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form></section><section id="sec-files"><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file">${VIEWABLE.test(a.name) ? `<a class="button" href="/attachment/${a.id}/view" target="_blank" rel="noopener" title="Open in a new tab">${esc(a.name)}</a><a class="button" href="/attachment/${a.id}" title="Download ${esc(a.name)}" aria-label="Download ${esc(a.name)}">↓</a>` : `<a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>`}${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 20 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form></section><section id="sec-stock-history"><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}</section>`,
+    `<section id="sec-overview"><div class="detail-title"><div><h3>${esc(p.description) || esc(p.mpn) || 'Part details'}</h3><div class="muted">${[p.manufacturer, p.mpn, p.package, p.category].filter(Boolean).map(esc).join(' · ')}${p.exclude_from_bom ? ' <span class="badge">Excluded from BOM</span>' : ''}</div>${d.offers.length ? `<div class="muted">${d.offers.map((o) => esc(o.supplier) + ': ' + esc(o.sku || 'No stock code')).join(' · ')}</div>` : ''}</div><div><button id="edit-part">Edit part</button><button id="duplicate-part">Duplicate part</button><button id="new-revision">New revision</button></div></div><div class="overview-body"><div>${p.parameters ? `<p class="notes">${esc(p.parameters)}</p>` : ''}${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ''}</div>${gallery(p, d.images)}</div></section><section id="sec-stock"><h3>Stock by location · ${p.quantity} total</h3>${d.stock.length ? table(['Location', 'Quantity'], d.stock.map((s) => `<tr><td>${esc(s.location)}</td><td>${s.quantity}</td></tr>`).join('')) : '<p class="muted">No stock recorded yet.</p>'}<form id="stock-form" class="inline">${field('Location', 'location', '', 'text', true)}${field('Adjustment (+ / −)', 'delta', '', 'number', true)}${field('Reason', 'reason', '', 'text', true)}<button type="submit" class="primary">Adjust stock</button></form></section><section id="sec-suppliers"><h3>Suppliers</h3>${d.offers.length ? table(['Supplier / SKU', 'Unit price', 'CEM', ''], d.offers.map((o) => `<tr><td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.supplier)}</a>` : esc(o.supplier)}<div class="muted">${esc(o.sku)}</div></td><td>${esc(o.price) || '—'} ${esc(o.currency)}</td><td>${offerCem(o)}</td><td><button data-edit-offer="${o.id}">Edit</button> <button data-remove-offer="${o.id}">Remove</button></td></tr>`).join('')) : '<p class="muted">No suppliers added.</p>'}<form id="offer-form"><input type="hidden" name="id" value=""><div class="grid">${field('Supplier', 'supplier', '', 'text', true)}${field('Supplier part number', 'sku')}${field('Unit price', 'price')}${field('Currency', 'currency', 'GBP', 'text', true)}<label class="field wide">Supplier / order URL<input name="url" type="url" placeholder="https://…"></label>${selectField('CEM (the part number is this CEM’s, e.g. JLCPCB)', 'cem_id', [['', 'None'], ...state.cems.map((c) => [c.id, esc(c.name) + (c.active ? '' : ' (inactive)')])], '')}${decimal('Rotation offset (degrees, counter-clockwise)', 'rot_offset')}${decimal('X offset (mm)', 'x_offset')}${decimal('Y offset (mm)', 'y_offset')}${check('Preferred entry for this CEM', 'preferred', false)}${field('Notes (e.g. how the correction was found)', 'notes')}</div><p class="muted">Offsets correct the CEM’s placement of this part, measured on the part as drawn in KiCad’s footprint editor (unrotated, viewed from the top). They only apply to entries linked to a CEM.</p><div class="actions"><button type="button" id="cancel-offer" hidden>Cancel edit</button><button type="submit">Add supplier</button></div></form></section><section id="sec-files"><h3>Datasheets & attachments</h3><div class="files">${d.attachments.map((a) => `<span class="file">${VIEWABLE.test(a.name) ? `<a class="button" href="/attachment/${a.id}/view" target="_blank" rel="noopener" title="Open in a new tab">${esc(a.name)}</a><a class="button" href="/attachment/${a.id}" title="Download ${esc(a.name)}" aria-label="Download ${esc(a.name)}">↓</a>` : `<a class="button" href="/attachment/${a.id}">${esc(a.name)} ↓</a>`}${can(p, 'attach') ? `<select data-kind-file="${a.id}" title="File type">${kindOptions(a.kind)}</select>` : a.kind ? `<span class="badge">${KINDS[a.kind]}</span>` : ''}${can(p, 'delete_attachments') ? `<button data-delete-file="${a.id}" title="Delete ${esc(a.name)}">✕</button>` : ''}</span>`).join('') || '<p class="muted">No files attached.</p>'}</div>${d.deleted_attachments?.length ? `<details><summary class="muted">Deleted files (${d.deleted_attachments.length})</summary>${table(['File', 'Deleted (UTC)', 'By', ''], d.deleted_attachments.map((a) => `<tr><td><a href="/attachment/${a.id}">${esc(a.name)}</a></td><td>${esc(a.deleted.replace('T', ' ').replace('Z', ''))}</td><td>${esc(a.deleted_by_name) || '—'}</td><td>${can(p, 'restore_attachments') ? `<button data-restore-file="${a.id}">Restore</button>` : ''}</td></tr>`).join(''))}</details>` : ''}<form id="upload-form" class="inline"><label class="field">Attach a file (up to 50 MB)<input type="file" name="file" required></label><label class="field">File type<select name="kind">${kindOptions('')}</select></label><button type="submit">Upload</button></form></section><section id="sec-stock-history"><h3>Stock history <span class="muted">Latest 100 adjustments</span></h3>${d.movements.length ? table(['Time (UTC)', 'Location', 'Change', 'Reason', 'User'], d.movements.map((m) => `<tr><td>${esc(m.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(m.location)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${esc(m.reason)}</td><td>${esc(m.username)}</td></tr>`).join('')) : '<p class="muted">Adjustments will appear here.</p>'}</section>`,
     '#part/' + encodeURIComponent(p.ipn)
   );
   $('#page-badge').innerHTML =
@@ -423,7 +472,7 @@ async function baseShowPart(id) {
           await showPart(id);
         }))
   );
-  const hide = { '#edit-part': 'edit', '#duplicate-part': 'revise', '#new-revision': 'revise' };
+  const hide = { '#edit-part': 'notes', '#duplicate-part': 'revise', '#new-revision': 'revise' };
   Object.assign(hide, {
     '#stock-form': 'stock',
     '#offer-form': 'suppliers',
@@ -474,7 +523,7 @@ async function baseShowPart(id) {
       e.preventDefault();
       const f = e.target.file.files[0],
         b = e.target.querySelector('button');
-      if (f.size > 20 * 1024 * 1024) throw Error('Files must be 20 MB or smaller.');
+      if (f.size > 50 * 1024 * 1024) throw Error('Files must be 50 MB or smaller.');
       if (f.size === 0) throw Error('This file is empty.');
       b.disabled = true;
       try {
@@ -886,6 +935,26 @@ function editPart(id) {
       field('Supplier (optional, e.g. JLCPCB)', 'supplier') + field('Supplier stock code', 'sku')
     );
   }
+  // On a released part only the notes can change: grey out and label everything else.
+  if (id && !can(p, 'edit')) {
+    const form = $('#part-form');
+    for (const input of form.querySelectorAll('input:not([type="hidden"]),textarea')) {
+      if (input.name === 'notes') continue;
+      if (input.type === 'checkbox') input.disabled = true;
+      else input.readOnly = true;
+      input.title = 'Locked on release. Create a new revision to change it.';
+      const label = input.type === 'checkbox' ? input.nextSibling : input.previousSibling;
+      if (label?.nodeType === Node.TEXT_NODE) label.textContent += ' — locked';
+    }
+    form.querySelector('button[type="submit"]').textContent = 'Save notes';
+    form
+      .querySelector('.actions')
+      .insertAdjacentHTML(
+        'beforebegin',
+        '<p class="muted">This part is released: only its notes can change. Create a new revision to change the rest.</p>'
+      );
+    bindForm('#part-form', { action: 'notes', id }, () => showPart(id));
+  }
 }
 async function inventoryShowPart(id) {
   await lifecycleShowPart(id);
@@ -1198,7 +1267,7 @@ async function showPart(id) {
           history
             .map(
               (e) =>
-                `<tr><td>${esc(e.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(e.username) || '—'}</td><td>${e.details.undo_of ? '<span class="muted">Undo:</span> ' : ''}${esc(describeChange(e))}${e.undone_by ? `<div class="muted">Undone by ${esc(e.undone_by)}</div>` : ''}</td><td>${e.can_undo ? `<button data-undo="${e.id}">Undo</button>` : ''}</td></tr>`
+                `<tr><td>${esc(e.created.replace('T', ' ').replace('Z', ''))}</td><td>${esc(e.username) || '—'}</td><td>${e.details.undo_of ? '<span class="muted">Undo:</span> ' : ''}${describeChange(e)}${e.undone_by ? `<div class="muted">Undone by ${esc(e.undone_by)}</div>` : ''}</td><td>${e.can_undo ? `<button data-undo="${e.id}">Undo</button>` : ''}</td></tr>`
             )
             .join('')
         )

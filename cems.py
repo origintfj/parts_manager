@@ -9,7 +9,17 @@ import exports
 import history
 import permissions
 
-ATTACHMENT_KINDS = ('', 'datasheet', 'schematic', 'gerbers', 'position', 'drawing')
+# Attachment types. Checked here rather than in the schema, so adding one needs no upgrade.
+ATTACHMENT_KINDS = (
+    '',
+    'datasheet',
+    'schematic',
+    'gerbers',
+    'position',
+    'drawing',
+    'model',
+    'fabrication',
+)
 MAX_SCRIPT = 200 * 1024
 
 

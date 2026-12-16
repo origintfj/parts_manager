@@ -15,6 +15,10 @@
   --input-border: #cbd6e1;
   --readonly-bg: #eef1f4;
   --readonly-text: #6b7f92;
+  --del-bg: #fde8e8;
+  --del-text: #a61b1b;
+  --ins-bg: #e3f5e6;
+  --ins-text: #17692a;
   --button-bg: #ffffff;
   --button-text: #20384e;
   --hover: #edf4fa;
@@ -69,6 +73,10 @@
   --input-border: #384858;
   --readonly-bg: #1a2430;
   --readonly-text: #8597a9;
+  --del-bg: #4a1c20;
+  --del-text: #ffb3b3;
+  --ins-bg: #173b22;
+  --ins-text: #9be3ad;
   --button-bg: #1c2835;
   --button-text: #d6e0ea;
   --hover: #243344;
@@ -122,6 +130,10 @@
     --input-border: #384858;
     --readonly-bg: #1a2430;
     --readonly-text: #8597a9;
+    --del-bg: #4a1c20;
+    --del-text: #ffb3b3;
+    --ins-bg: #173b22;
+    --ins-text: #9be3ad;
     --button-bg: #1c2835;
     --button-text: #d6e0ea;
     --hover: #243344;
@@ -485,8 +497,37 @@ dialog::backdrop {
 .field select {
   margin-top: 6px;
 }
-.field input[readonly] {
+.field input[readonly],
+.field textarea[readonly] {
   background: var(--readonly-bg);
+  color: var(--readonly-text);
+  cursor: not-allowed;
+}
+/* Change history: old values struck through in red, new ones in green. */
+.change {
+  white-space: pre-wrap;
+}
+.change + .change {
+  margin-top: 4px;
+}
+.change-field {
+  color: var(--label);
+}
+.change del,
+.change ins {
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.change del {
+  background: var(--del-bg);
+  color: var(--del-text);
+}
+.change ins {
+  background: var(--ins-bg);
+  color: var(--ins-text);
+  text-decoration: none;
+}
+.check:has(input:disabled) {
   color: var(--readonly-text);
   cursor: not-allowed;
 }

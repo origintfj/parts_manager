@@ -59,7 +59,9 @@ Every part has a lifecycle:
 - **Active** — *Release as Active* locks the specification, BOM, CAD mappings and files. A part
   with a BOM can only be released when every part in its BOM is Active. Editors and
   Administrators can still change a released mapping's value, datasheet, simulation, preferred
-  and enabled settings; its name, symbol, footprint and reference stay locked.
+  and enabled settings; its name, symbol, footprint and reference stay locked. They can also
+  change the part's notes: **Edit part** on a released part greys out and labels the locked
+  fields, leaving only the notes. Notes and preview images do not change what is built.
 - **Obsolete** — kept with its stock and history, but cannot be added to new BOM lines.
 
 Allowed changes are Draft → Active → Obsolete and Draft → Obsolete (a
@@ -94,14 +96,14 @@ design (for example through a KiCad token that includes drafts).
   **Edit** changes an entry. An entry can be linked to a CEM (contract manufacturer), making
   its stock code that CEM's part number, with placement corrections for that CEM (see
   [CEM exports](exports.md)).
-- **Datasheets and attachments** — upload files up to 20 MB. Clicking a PDF, PNG or JPEG
+- **Datasheets and attachments** — upload files up to 50 MB. Clicking a PDF, PNG or JPEG
   opens it in a new browser tab (the browser's viewer has its own download and print
   buttons); **↓** next to it downloads it. Other files download when clicked. Each file
-  has a type (Datasheet, Schematic, Gerbers, Position file, Assembly drawing or Other); CEM
-  exports read the position file and Gerbers. Files can be added and deleted only while a part
-  is a draft; they are locked on release like the specification. **✕** deletes a file; the
-  file is kept on disk, and an Administrator can restore it from **Deleted files** while the
-  part is still a draft.
+  has a type (Datasheet, Schematic, Gerbers, Position file, Drawing, 3D model such as STEP,
+  Fabrication file such as STL, 3MF or DXF, or Other); CEM exports read the position file and
+  Gerbers. Files can be added and deleted only while a part is a draft; they are locked on
+  release like the specification. **✕** deletes a file; the file is kept on disk, and an
+  Administrator can restore it from **Deleted files** while the part is still a draft.
 
 ## Preview images
 
@@ -118,9 +120,10 @@ recorded in the change history. A new revision starts with copies of the images.
 
 ## Change history and undo
 
-**Change history** lists every change to the part: who, when, and old → new values. It covers
-the specification, lifecycle, BOM lines, CAD mappings, suppliers, files and the
-*open to drafters* setting. The history of a deleted draft is kept (see `GET /api/history` in
+**Change history** lists every change to the part: who, when, and what changed, with removed
+text struck through in red and added text in green (long text such as notes shows only the
+changed words). It covers the specification, lifecycle, BOM lines, CAD mappings, suppliers,
+files and the *open to drafters* setting. The history of a deleted draft is kept (see `GET /api/history` in
 the [API reference](api.md)). Stock adjustments have their own history. Changes made before
 the change log was added (version 10 of the database) are not listed.
 

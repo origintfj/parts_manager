@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **3D model and fabrication file types** (schema 16). Attachments can be marked *3D model*
+  (STEP, IGES) or *Fabrication file* (STL, 3MF, DXF: what is sent to the maker). *Assembly
+  drawing* is now *Drawing*, for mechanical drawings too. Attachment types are now checked by
+  the app instead of the schema, so later types need no database upgrade. Uploads can be up
+  to 50 MB (was 20 MB).
+- **Change history shows a diff.** Removed text is struck through in red and added text is
+  green; long text such as notes marks only the changed words. Yes/no settings show as Yes or
+  No, and file types by name.
+- **Notes stay editable after release.** On a released part, Editors and Administrators can
+  open **Edit part** to change the notes; every other field is greyed out and labelled
+  *locked*. New action `notes` and `notes` in `allowed`.
 - **Fab files from the bare board.** A CEM export now also finds the position file and the
   Gerbers on the parts on the assembly's BOM, normally the bare board (`PCB-…`), so they can
   live on the board instead of on every assembly built from it. There must still be exactly
