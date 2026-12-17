@@ -48,7 +48,6 @@ the app.
 | `exports.py`      | CEM exports: gathering and checking the data, running the script, building the zip |
 | `sandbox.py`      | Runs one export script in its own process, with time and memory limits  |
 | `cem_scripts/`    | Example export scripts (JLCPCB), uploaded through the web app            |
-| `scripts/`        | Scripts run against the API from another computer (`categories.py`)      |
 | `static/`         | Browser UI (`index.html`, `app.js`, `style.css`, login page)            |
 | `test_*.py`       | Tests (`unittest`), each using a temporary database                     |
 | `docs/`           | Documentation, and its screenshots in `docs/images/`                    |

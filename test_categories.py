@@ -1,16 +1,8 @@
-import contextlib
-import io
-import os
 import sqlite3
-import sys
 import unittest
-from pathlib import Path
 
 import app
 import test_api
-
-sys.path.insert(0, str(Path(__file__).parent / 'scripts'))
-import categories  # noqa: E402  (scripts/categories.py)
 
 
 class CategoryTests(unittest.TestCase):
@@ -98,35 +90,6 @@ class CategoryTests(unittest.TestCase):
             self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 17)
             rows = c.execute('SELECT prefix_id,name,active FROM categories').fetchall()
         self.assertEqual([tuple(r) for r in rows], [(1, 'Legacy', 1)])
-
-    def test_script_seeds_suggests_and_applies(self):
-        with app.connect() as c:
-            app.accounts.make_superadmin(c, 'admin')
-            self.admin = dict(c.execute("SELECT * FROM users WHERE username='admin'").fetchone())
-        token = self.act(self.admin, action='token_create', scope='api', name='t', days=0)['token']
-        self.act(self.admin, action='lifecycle', id=self.admin_part, lifecycle='active')
-        os.environ['PARTS_URL'] = f'http://127.0.0.1:{self.server.server_port}'
-        os.environ['PARTS_TOKEN'] = token
-        self.addCleanup(os.environ.pop, 'PARTS_URL')
-        self.addCleanup(os.environ.pop, 'PARTS_TOKEN')
-
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            categories.seed(False)
-        self.assertIn('Would add category RES · Chip resistor', out.getvalue())
-        self.assertEqual(self.call('GET', '/api/prefixes')[1][0]['categories'], [])
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            categories.suggest()
-        self.assertIn('RES-000000-00,active,10k resistor,,Chip resistor', out.getvalue())
-        path = Path(app.DATA) / 'categories.csv'
-        path.write_text(out.getvalue())
-        with contextlib.redirect_stdout(io.StringIO()):
-            categories.apply_file(path, False)
-        self.assertEqual(self.part(self.admin_part)['category'], '')  # A dry run.
-        with contextlib.redirect_stdout(io.StringIO()):
-            categories.apply_file(path, True)
-        self.assertEqual(self.part(self.admin_part)['category'], 'Chip resistor')
 
 
 if __name__ == '__main__':

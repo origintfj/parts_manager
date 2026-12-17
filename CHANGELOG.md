@@ -7,8 +7,7 @@
   None) instead of typed. Like prefixes, a category in use cannot be renamed or deleted, only
   deactivated. The upgrade adds the categories parts already have. The catalogue filter lists
   categories as prefix · category. New actions `category` and `remove_category`, and
-  `categories` on each prefix in `GET /api/prefixes`. `scripts/categories.py` adds a suggested
-  set of categories and assigns existing parts to them (see docs/agents.md).
+  `categories` on each prefix in `GET /api/prefixes`.
 - **Fixed: Download snapshot failed** once the data folder was over 16 MB, the size of the
   container's `/tmp`; the browser reported the download as unavailable. Snapshots are now
   built in the data folder.
