@@ -118,8 +118,9 @@ def write_snapshot(out):
     The database is copied with SQLite's backup API, so the copy is consistent while the
     app keeps running and includes changes still in the write-ahead log. Unzipped, the
     `data` folder replaces the live one: stop the container, swap the folders, start it.
+    The copy is made in the data folder: the container's /tmp is small.
     """
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=DATA) as tmp:
         copy = Path(tmp) / 'parts.sqlite3'
         with connect() as c, sqlite3.connect(copy) as dest:
             c.backup(dest)
@@ -407,7 +408,8 @@ class Handler(BaseHTTPRequestHandler):
             raise PermissionError('Administrator access required.')
         name = time.strftime('parts-manager-snapshot-%Y-%m-%d-%H%M%S.zip', time.gmtime())
         # Built in full first, so a failure is reported instead of a truncated download.
-        with tempfile.TemporaryFile() as f:
+        # In the data folder, as the container's /tmp is too small for the whole data folder.
+        with tempfile.TemporaryFile(dir=DATA) as f:
             write_snapshot(f)
             size = f.tell()
             f.seek(0)
